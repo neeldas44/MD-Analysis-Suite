@@ -1,0 +1,421 @@
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import mdtraj as md
+
+# ==============================================================================
+# Helper Function: Terminal Formatting
+# ==============================================================================
+def banner(title):
+    print("\n" + "=" * 75)
+    print(f" {title}")
+    print("=" * 75)
+
+# ==============================================================================
+# 0. Ensure Conda Environment 'gmxMMPBSA' is Active
+# ==============================================================================
+conda_env_target = "gmxMMPBSA"
+conda_paths_to_check = [
+    os.path.expanduser("~/miniconda3"),
+    os.path.expanduser("~/anaconda3"),
+    os.path.expanduser("~/miniconda"),
+    os.path.expanduser("~/miniforge3"),
+    os.path.expanduser("~/miniconda3"),
+    "/usr/local/miniconda3",
+]
+
+env_bin_dir = None
+for base_c in conda_paths_to_check:
+    candidate_bin = os.path.join(base_c, "envs", conda_env_target, "bin")
+    if os.path.isdir(candidate_bin):
+        env_bin_dir = candidate_bin
+        break
+
+if env_bin_dir is not None:
+    # Prepend gmxMMPBSA environment bin to PATH and set CONDA_PREFIX
+    os.environ["PATH"] = env_bin_dir + os.pathsep + os.environ.get("PATH", "")
+    os.environ["CONDA_PREFIX"] = os.path.dirname(env_bin_dir)
+    os.environ["CONDA_DEFAULT_ENV"] = conda_env_target
+    print(f"[CONDA] Set active environment to '{conda_env_target}' ({env_bin_dir})")
+else:
+    # Try finding via conda binary
+    conda_exe = shutil.which("conda")
+    if conda_exe:
+        try:
+            env_out = subprocess.check_output([conda_exe, "info", "--envs"], text=True)
+            for line in env_out.splitlines():
+                if line.startswith(conda_env_target):
+                    parts = line.split()
+                    if len(parts) >= 2 and os.path.isdir(parts[-1]):
+                        target_dir = parts[-1]
+                        env_bin_dir = os.path.join(target_dir, "bin")
+                        os.environ["PATH"] = env_bin_dir + os.pathsep + os.environ.get("PATH", "")
+                        os.environ["CONDA_PREFIX"] = target_dir
+                        os.environ["CONDA_DEFAULT_ENV"] = conda_env_target
+                        print(f"[CONDA] Found and set environment '{conda_env_target}' ({env_bin_dir})")
+                        break
+        except Exception:
+            pass
+
+# Verify gmx_MMPBSA executable availability (Cross-Platform: Windows WSL2 + Linux/macOS)
+use_wsl = False
+gmx_mmpbsa_bin = shutil.which("gmx_MMPBSA")
+
+if gmx_mmpbsa_bin is None and sys.platform == "win32":
+    wsl_exe = shutil.which("wsl")
+    if wsl_exe:
+        probe_cmd = (
+            f"for d in $HOME/miniconda3/envs/{conda_env_target}/bin "
+            f"$HOME/miniforge3/envs/{conda_env_target}/bin "
+            f"$HOME/anaconda3/envs/{conda_env_target}/bin; do "
+            '[ -x "$d/gmx_MMPBSA" ] && echo "$d/gmx_MMPBSA" && exit 0; done; '
+            "which gmx_MMPBSA 2>/dev/null"
+        )
+        try:
+            wsl_path = subprocess.check_output(
+                [wsl_exe, "bash", "-lc", probe_cmd], text=True, stderr=subprocess.DEVNULL
+            ).strip()
+            if wsl_path:
+                gmx_mmpbsa_bin = wsl_path
+                use_wsl = True
+                print(f"[WSL2] Resolved gmx_MMPBSA inside WSL2: {gmx_mmpbsa_bin}")
+        except Exception:
+            pass
+
+if gmx_mmpbsa_bin is None:
+    print(f"[ERROR] 'gmx_MMPBSA' not found in PATH or '{conda_env_target}' environment.")
+    if sys.platform == "win32":
+        print("        On Windows, install WSL2 + Conda 'gmxMMPBSA' (conda install -c conda-forge gmx_mmpbsa).")
+    else:
+        print("        Please ensure 'gmxMMPBSA' is installed in conda.")
+    sys.exit(1)
+
+# ==============================================================================
+# 1. Trajectory & Topology Verification
+# ==============================================================================
+banner("VERIFYING SIMULATION ARTIFACTS")
+
+traj_file = "md_noPBC.xtc"
+top_pdb = "protein_clean.pdb"
+top_tpr = "protein_clean.tpr"
+top_top = None
+
+if not os.path.exists(traj_file):
+    print(f"[ERROR] Required trajectory '{traj_file}' not found.")
+    sys.exit(1)
+
+if not os.path.exists(top_pdb):
+    pdbs = glob.glob("*.pdb")
+    if pdbs:
+        top_pdb = pdbs[0]
+        print(f"[WARN] 'protein_clean.pdb' not found. Using fallback: '{top_pdb}'")
+    else:
+        print("[ERROR] No PDB coordinate file found.")
+        sys.exit(1)
+
+if not os.path.exists(top_tpr):
+    if os.path.exists("md.tpr"):
+        top_tpr = "md.tpr"
+        print(f"[WARN] 'protein_clean.tpr' not found. Using fallback: 'md.tpr'")
+    else:
+        print("[ERROR] No TPR topology file found.")
+        sys.exit(1)
+
+search_candidates = [
+    "topol.top",
+    "toppar/topol.top",
+    "toppar/system.top",
+    "system.top",
+    "../topol.top"
+]
+
+for cand in search_candidates:
+    if os.path.exists(cand):
+        top_top = cand
+        break
+
+if top_top is None:
+    deep_matches = glob.glob("**/topol*.top", recursive=True) + glob.glob("*.top") + glob.glob("toppar/*.top")
+    if deep_matches:
+        top_top = deep_matches[0]
+    else:
+        print("[ERROR] Required GROMACS topology file (.top) not found in directory or 'toppar/' subfolder.")
+        sys.exit(1)
+
+print(f"Reading frame headers from '{traj_file}'...")
+traj_info = md.open(traj_file)
+n_frames = len(traj_info)
+traj_info.close()
+print(f"Verified trajectory: {n_frames} frames available.")
+
+# ==============================================================================
+# 2. Residue Identification & Ligand Isolation
+# ==============================================================================
+std_aa = {
+    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE", "LEU",
+    "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL", "ACE", "NME",
+    "HSD", "HSE", "HSP", "HID", "HIE", "HIP", "CYX", "CYM", "ASH", "GLH", "LYN", "ARN"
+}
+std_water = {"SOL", "WAT", "HOH", "TIP3", "TIP4", "TIP5", "SPC", "SPCE"}
+std_ions = {"NA", "CL", "K", "POT", "SOD", "CLA", "CAL", "MG", "ZN", "CA", "CES", "BAR", "LIT", "RUB", "IOD", "BR"}
+exclude_solv = std_water | std_ions
+
+chains_dict = {}
+ligand_atoms = []
+ligand_resnames = set()
+
+with open(top_pdb, "r") as f:
+    for line in f:
+        if line.startswith(("ATOM", "HETATM")):
+            atom_idx = int(line[6:11].strip())
+            rname = line[17:20].strip().upper()
+            res_idx = int(line[22:26].strip())
+            ch = line[21].strip() or "A"
+
+            if rname in std_aa:
+                if ch not in chains_dict:
+                    chains_dict[ch] = {"atoms": [], "residues": set()}
+                chains_dict[ch]["atoms"].append(atom_idx)
+                chains_dict[ch]["residues"].add(res_idx)
+            elif rname not in exclude_solv:
+                ligand_atoms.append(atom_idx)
+                ligand_resnames.add(rname)
+
+num_chains = len(chains_dict)
+has_ligand = len(ligand_atoms) > 0
+lig_name = list(ligand_resnames)[0] if has_ligand else ""
+folder_name = os.path.basename(os.getcwd())
+
+# ==============================================================================
+# 3. System Partitioning & Binding Partner Strategy
+# ==============================================================================
+rec_atoms = []
+lig_atoms = []
+rec_desc = ""
+lig_desc = ""
+
+if num_chains <= 1 and not has_ligand:
+    banner("SYSTEM IDENTIFIED: PURE APO MONOMER")
+    print(f" System Name   : {folder_name}_MONOMER_APO")
+    print(" [ALERT] A single chain without any bound ligand was detected.")
+    print("         Binding free energy (MM-PBSA/GBSA) requires at least two interacting partners.")
+    print("         Quitting safely without execution.")
+    sys.exit(0)
+
+elif num_chains <= 1 and has_ligand:
+    sys_type = "MONOMER_LIGAND"
+    sys_name = f"{folder_name}_{sys_type}"
+    banner(f"SYSTEM IDENTIFIED: MONOMER + LIGAND ({lig_name})")
+    
+    ch_key = list(chains_dict.keys())[0] if chains_dict else "A"
+    rec_atoms = sorted(chains_dict[ch_key]["atoms"])
+    lig_atoms = sorted(ligand_atoms)
+    rec_desc = f"Protein Chain {ch_key} ({len(rec_atoms)} atoms)"
+    lig_desc = f"Ligand {lig_name} ({len(lig_atoms)} atoms)"
+
+elif num_chains > 1 and has_ligand:
+    sys_type = f"{num_chains}MER_LIGAND"
+    sys_name = f"{folder_name}_{sys_type}"
+    banner(f"SYSTEM IDENTIFIED: OLIGOMER ({num_chains} Chains) + LIGAND ({lig_name})")
+    
+    for ch, d in chains_dict.items():
+        rec_atoms.extend(d["atoms"])
+    rec_atoms = sorted(rec_atoms)
+    lig_atoms = sorted(ligand_atoms)
+    rec_desc = f"Protein Complex ({''.join(chains_dict.keys())}) ({len(rec_atoms)} atoms)"
+    lig_desc = f"Ligand {lig_name} ({len(lig_atoms)} atoms)"
+
+else:
+    NAMES_MAP = {2: "DIMER", 3: "TRIMER", 4: "TETRAMER"}
+    sys_type = NAMES_MAP.get(num_chains, f"{num_chains}-MER")
+    sys_name = f"{folder_name}_{sys_type}"
+    banner(f"SYSTEM IDENTIFIED: PROTEIN-PROTEIN OLIGOMER ({sys_type})")
+    
+    available_chains = sorted(list(chains_dict.keys()))
+    if num_chains == 2:
+        rec_chains = [available_chains[0]]
+        lig_chains = [available_chains[1]]
+    elif num_chains == 4:
+        rec_chains = [available_chains[0], available_chains[1]]
+        lig_chains = [available_chains[2], available_chains[3]]
+    else:
+        rec_chains = [available_chains[0]]
+        lig_chains = available_chains[1:]
+
+    for ch in rec_chains:
+        rec_atoms.extend(chains_dict[ch]["atoms"])
+    for ch in lig_chains:
+        lig_atoms.extend(chains_dict[ch]["atoms"])
+    
+    rec_atoms = sorted(rec_atoms)
+    lig_atoms = sorted(lig_atoms)
+    rec_desc = f"Chain(s) {', '.join(rec_chains)} ({len(rec_atoms)} atoms)"
+    lig_desc = f"Chain(s) {', '.join(lig_chains)} ({len(lig_atoms)} atoms)"
+
+print(f" System Name   : {sys_name}")
+print(f" Active PDB    : {top_pdb}")
+print(f" Structure TPR : {top_tpr}")
+print(f" Topology TOP  : {top_top}")
+print(f" Trajectory    : {traj_file} ({n_frames} frames)")
+print(" Components    :")
+for ch, d in chains_dict.items():
+    print(f"   • Chain {ch}: {len(d['residues'])} residues ({min(d['residues'])}-{max(d['residues'])}), {len(d['atoms'])} atoms")
+if has_ligand:
+    print(f"   • Ligand    : '{lig_name}' ({len(ligand_atoms)} atoms)")
+
+# ==============================================================================
+# 4. Generate Dedicated Index Groups
+# ==============================================================================
+ndx_file = "mmpbsa_index.ndx"
+
+def write_ndx_group(f_handle, grp_name, atom_list):
+    f_handle.write(f"[ {grp_name} ]\n")
+    for i, a in enumerate(atom_list):
+        f_handle.write(f"{a:6d}")
+        if (i + 1) % 15 == 0:
+            f_handle.write("\n")
+    if len(atom_list) % 15 != 0:
+        f_handle.write("\n")
+
+with open(ndx_file, "w") as f_ndx:
+    write_ndx_group(f_ndx, "MMPBSA_Receptor", rec_atoms)
+    write_ndx_group(f_ndx, "MMPBSA_Ligand", lig_atoms)
+
+# ==============================================================================
+# 5. Build Dynamic mmpbsa.in Input File
+# ==============================================================================
+in_file = "mmpbsa.in"
+gui_cfg = json.loads(os.environ.get("MD_MMPBSA_PARAMS_JSON", "{}")) if "json" in globals() else __import__("json").loads(os.environ.get("MD_MMPBSA_PARAMS_JSON", "{}"))
+start_f = int(gui_cfg["startframe"]) if gui_cfg.get("startframe", "auto").isdigit() else 1
+end_f = int(gui_cfg["endframe"]) if gui_cfg.get("endframe", "auto").isdigit() else n_frames
+interval = int(gui_cfg["interval"]) if gui_cfg.get("interval", "auto").isdigit() else (10 if n_frames >= 500 else 1)
+temp_k = gui_cfg.get("temperature", "310.15")
+igb_val = gui_cfg.get("igb", "5")
+salt_val = gui_cfg.get("saltcon", "0.150")
+radiopt_val = gui_cfg.get("radiopt", "0")
+fill_val = gui_cfg.get("fillratio", "4.0")
+indi_val = gui_cfg.get("indi", "2.0")
+exdi_val = gui_cfg.get("exdi", "80.0")
+idecomp_val = gui_cfg.get("idecomp", "1")
+print_res_val = gui_cfg.get("print_res", "within 6")
+
+mmpbsa_content = f"""&general
+sys_name="{sys_name}",
+startframe={start_f},
+endframe={end_f},
+interval={interval},
+temperature={temp_k},
+/
+&gb
+igb={igb_val},
+saltcon={salt_val}
+/
+&pb
+radiopt={radiopt_val},
+istrng={salt_val},
+fillratio={fill_val},
+indi={indi_val},
+exdi={exdi_val}
+/
+&decomp
+idecomp={idecomp_val},
+dec_verbose=1,
+print_res="{print_res_val}"
+/
+"""
+
+with open(in_file, "w") as f_in:
+    f_in.write(mmpbsa_content)
+
+out_dat = f"{sys_name}_FINAL_RESULTS_MMPBSA.dat"
+decomp_dat = f"{sys_name}_DECOMP_MMPBSA.dat"
+energy_csv = f"{sys_name}_ENERGIES.csv"
+
+cmd = [
+    gmx_mmpbsa_bin,
+    "-O",
+    "-i", in_file,
+    "-cs", top_tpr,
+    "-ci", ndx_file,
+    "-cg", "0", "1",
+    "-ct", traj_file,
+    "-cp", top_top,
+    "-o", out_dat,
+    "-do", decomp_dat,
+    "-eo", energy_csv
+]
+
+# ==============================================================================
+# 6. Parameter Summary & Failsafe Pause-and-Play
+# ==============================================================================
+banner("EXECUTION PARAMETERS REVIEW")
+print(f" Environment        : {conda_env_target} ({gmx_mmpbsa_bin})")
+print(f" Configuration File : {in_file}")
+print(f" Structure (-cs)    : {top_tpr}")
+print(f" Topology (-cp)     : {top_top}")
+print(f" Index File (-ci)   : {ndx_file}")
+print(f" Group 0 (Receptor) : {rec_desc}")
+print(f" Group 1 (Ligand)   : {lig_desc}")
+print(f" Evaluated Frames   : {start_f} to {end_f} (Interval: {interval})")
+print(f" Salt Concentration : 0.150 M (GB igb=5 / PB istrng=0.150)")
+print(f" Solvation Radii    : mbondi2 (radiopt=0), indi={indi_val}, exdi={exdi_val}")
+print(f" Per-Residue Decomp : Active (within 6 Å of interface)")
+print("\nGenerated CLI Command:")
+print(" " + " ".join(cmd))
+print("=" * 75)
+
+if gui_cfg:
+    print("\n[GUI] Parameters confirmed via GUI popup. Initiating gmx_MMPBSA run...\n")
+else:
+  while True:
+    choice = input("\n[PAUSE / PLAY] Do you want to proceed with execution now? (y/n/edit): ").strip().lower()
+    if choice in ["y", "yes", ""]:
+        print("\n[PLAY] Initiating gmx_MMPBSA run...\n")
+        break
+    elif choice in ["n", "no", "q", "quit"]:
+        print("\n[PAUSED/ABORTED] Execution held. Input and index files have been prepared.")
+        sys.exit(0)
+    elif choice in ["e", "edit"]:
+        editor = os.environ.get("EDITOR", "nano")
+        subprocess.call([editor, in_file])
+        print(f"Reloaded '{in_file}'. Ready.")
+    else:
+        print("Invalid response. Enter 'y' to run, 'n' to halt, or 'edit' to inspect 'mmpbsa.in'.")
+
+# ==============================================================================
+# 7. Execution Dispatcher
+# ==============================================================================
+log_file = f"{sys_name}_mmpbsa.log"
+print(f"Streaming execution output to console & '{log_file}'...")
+
+with open(log_file, "w") as log:
+    if use_wsl:
+        wsl_bin_dir = os.path.dirname(gmx_mmpbsa_bin)
+        quoted_args = " ".join(__import__("shlex").quote(str(a)) for a in cmd)
+        exec_cmd = ["wsl", "bash", "-lc", f'export PATH="{wsl_bin_dir}:$PATH"; {quoted_args}']
+    else:
+        exec_cmd = cmd
+    proc = subprocess.Popen(
+        exec_cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        universal_newlines=True,
+        bufsize=1,
+        env=os.environ
+    )
+    for line in proc.stdout:
+        sys.stdout.write(line)
+        log.write(line)
+    proc.wait()
+
+if proc.returncode == 0:
+    banner("MMPBSA CALCULATION COMPLETED SUCCESSFULLY")
+    print(f" Primary Summary   : {out_dat}")
+    print(f" Residue Breakdown : {decomp_dat}")
+    print(f" Raw Energy CSV    : {energy_csv}")
+    print(f" Complete Log      : {log_file}")
+else:
+    banner("MMPBSA ENCOUNTERED AN ERROR")
+    print(f"Process exited with error code {proc.returncode}. Check '{log_file}' for details.")

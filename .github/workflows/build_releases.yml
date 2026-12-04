@@ -1,0 +1,68 @@
+name: Build Cross-Platform Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_name: MD_Analysis_Suite-Windows-x64.exe
+            built_path: dist/MD_Analysis_Suite.exe
+            pyinstaller_extra: --icon=app_logo.ico --add-data "app_logo.ico;."
+          - os: ubuntu-latest
+            artifact_name: MD_Analysis_Suite-Linux-x64
+            built_path: dist/MD_Analysis_Suite
+            pyinstaller_extra: --add-data "app_logo.png:."
+          - os: macos-latest
+            artifact_name: MD_Analysis_Suite-macOS-arm64.zip
+            built_path: dist/MD_Analysis_Suite
+            pyinstaller_extra: --add-data "app_logo.png:."
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Linux Tk dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y python3-tk
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Pack embedded engines into GUI
+        run: |
+          python -c "import base64, os, pprint, re, zlib; scripts = ['rmsd.py', 'rmsf.py', 'gyr.py', 'sasa.py', 'calc_key_residues_sasa.py', 'ppi_contacts_nonMM.py', 'run_mmpbsa.py', 'ppi_contacts_MM.py', 'generate_mmpbsa_report.py', 'convert_mmpbsa_report.py', 'plot_ppi_summary.py', 'md_topology_utils.py']; blobs = dict((fn,`base64.b64encode(zlib.compress(open(fn, 'rb').read(), 9)).decode('ascii')) for fn in scripts if os.path.exists(fn)); src = open('md_analysis_suite_win.py', encoding='utf-8').read(); src = re.sub(r'EMBEDDED_ENGINES = \{.*?\n\}', 'EMBEDDED_ENGINES = ' + pprint.pformat(blobs), src, count=1, flags=re.DOTALL) if 'EMBEDDED_ENGINES = {}' not in src else src.replace('EMBEDDED_ENGINES = {}', 'EMBEDDED_ENGINES = ' + pprint.pformat(blobs), 1); open('md_analysis_suite_win.py', 'w', encoding='utf-8').write(src); print(f'[OK] Packed flobs modules')"
+
+      - name: Build Standalone Binary
+        run: |
+          python -m PyInstaller --onefile --windowed --noconfirm --name MD_Analysis_Suite ${{ matrix.pyinstaller_extra }} --hidden-import=docx --hidden-import=matplotlib.backends.backend_agg --hidden-import=matplotlib.backends.backend_pdf --collect-all=mdtraj md_analysis_suite_win.py
+
+      - name: Package Artifact
+        shell: bash
+        run: |
+          if [[ "${{ matrix.os }}" == "macos-latest" ]]; then
+            zip -j "${{ matrix.artifact_name }}" "${{ matrix.built_path }}"
+          else
+            cp "${{ matrix.built_path }}" "${{ matrix.artifact_name }}"
+          fi
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifact_name }}
