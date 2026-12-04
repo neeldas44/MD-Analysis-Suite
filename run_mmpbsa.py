@@ -1,3 +1,5 @@
+import os, sys
+os.environ["PATH"] = os.path.expanduser("~/.md_analysis_suite/mamba/envs/mmpbsa/bin") + os.pathsep + os.environ.get("PATH", "")
 import glob
 import os
 import shutil

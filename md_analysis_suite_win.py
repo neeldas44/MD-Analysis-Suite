@@ -395,6 +395,12 @@ class MDPipelineGUI:
             hdr_frame, text="MD Post-Processing & MM-PBSA/GBSA Batch Suite", font=self.font_title
         )
         self.title_lbl.pack(side=tk.LEFT)
+        readme_lbl = ttk.Label(hdr_frame, text="[README & Guide ↗]", foreground="#0066cc", cursor="hand2", font=self.font_ui_bold)
+        readme_lbl.pack(side=tk.LEFT, padx=(14, 0))
+        readme_lbl.bind("<Button-1>", lambda e: messagebox.showinfo("Quick Guide & Documentation", "1. Click '+ Add Folder' on a single run or parent folder of multiple runs.\n2. Wildcards (*.xtc, *.tpr, *) auto-select production files and skip equilibration/EM.\n3. Edit any mapping via 'Edit Selected Files', or customize code via 'Edit Module Code...'.\n\nFull docs & updates: https://github.com/neeldas44/MD-Analysis-Suite"))
+        setup_lbl = ttk.Label(hdr_frame, text="[Setup MM-PBSA Engine]", foreground="#0b7a3e", cursor="hand2", font=self.font_ui_bold)
+        setup_lbl.pack(side=tk.LEFT, padx=(14, 0))
+        setup_lbl.bind("<Button-1>", lambda e: self.launch_mmpbsa_setup())
 
         scale_box = ttk.Frame(hdr_frame)
         scale_box.pack(side=tk.RIGHT)
@@ -418,7 +424,7 @@ class MDPipelineGUI:
 
         self.var_pat_xtc = tk.StringVar(value="*.xtc")
         self.var_pat_tpr = tk.StringVar(value="*.tpr")
-        self.var_pat_gro = tk.StringVar(value="*.gro")
+        self.var_pat_gro = tk.StringVar(value="*")
         self.var_pat_ndx = tk.StringVar(value="*.ndx")
 
         for col_i, (lbl, var) in enumerate([
@@ -433,6 +439,7 @@ class MDPipelineGUI:
             )
 
         ttk.Button(pat_frame, text="Re-Scan Queued Folders", command=self.rescan_all).grid(row=0, column=8, padx=4)
+        ttk.Label(pat_frame, text="Leave wildcards as-is to auto-rank production files (e.g. md_noPBC, prod, step5, protein_clean) and skip em/nvt/npt. Filter only if needed (e.g. prod_*.xtc).", foreground="#555555").grid(row=1, column=0, columnspan=9, sticky=tk.W, padx=(4, 0), pady=(5, 0))
 
         paned = ttk.PanedWindow(self.root, orient=tk.VERTICAL)
         paned.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 10))
@@ -777,6 +784,25 @@ class MDPipelineGUI:
                 added += 1
         self.log(f"[DISCOVER] Added {added} simulation folder(s) from '{chosen}'.\n")
 
+
+    def launch_mmpbsa_setup(self):
+        import threading
+        win = tk.Toplevel(self.root)
+        win.title("MM-PBSA / GROMACS Engine Auto-Setup")
+        win.geometry("740x420")
+        txt = tk.Text(win, bg="#111111", fg="#e6e6e6", font=("Consolas", 9))
+        txt.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+        def log(msg):
+            win.after(0, lambda m=msg: (txt.insert(tk.END, m + "\n"), txt.see(tk.END)))
+        def worker():
+            try:
+                import mmpbsa_bootstrap
+                ok = mmpbsa_bootstrap.install_mmpbsa_engine(log)
+                log("[SUCCESS] Setup finished! You can close this window and run MM-PBSA." if ok else "[NOTICE] Setup paused or incomplete — review messages above.")
+            except Exception as ex:
+                log(f"[ERROR] {ex}")
+        threading.Thread(target=worker, daemon=True).start()
+
     def rescan_all(self):
         for fp in list(self.targets.keys()):
             resolved = resolve_md_files(
@@ -1006,6 +1032,20 @@ class MDPipelineGUI:
 
 if __name__ == "__main__":
     root = tk.Tk()
+    try:
+        import ctypes, os, sys
+        if sys.platform == "win32":
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("neeldas44.MDAnalysisSuite.1.1")
+        base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        ico_p, png_p = os.path.join(base_dir, "app_logo.ico"), os.path.join(base_dir, "app_logo.png")
+        if sys.platform == "win32" and os.path.exists(ico_p):
+            root.iconbitmap(ico_p)
+        elif os.path.exists(png_p):
+            from PIL import Image, ImageTk
+            root._icon_ref = ImageTk.PhotoImage(Image.open(png_p))
+            root.iconphoto(True, root._icon_ref)
+    except Exception:
+        pass
     app = MDPipelineGUI(root)
     try:
         root.mainloop()
