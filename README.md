@@ -1,3 +1,5 @@
+GROMACS Post-Processing GUI
+Automated MM-PBSA/GBSA Pipeline
 # MD Analysis Suite
 
 Cross-platform GUI & batch post-processing pipeline for GROMACS equilibrium MD and MM-PBSA/GBSA free energy calculations.
