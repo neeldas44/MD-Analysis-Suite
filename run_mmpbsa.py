@@ -68,8 +68,10 @@ gmx_mmpbsa_bin = shutil.which("gmx_MMPBSA")
 if gmx_mmpbsa_bin is None and sys.platform == "win32":
     wsl_exe = shutil.which("wsl")
     if wsl_exe:
+        # First candidate is where [Setup MM-PBSA Engine] (mmpbsa_bootstrap.py) installs inside WSL2
         probe_cmd = (
-            f"for d in $HOME/miniconda3/envs/{conda_env_target}/bin "
+            "for d in $HOME/.md_analysis_suite/mamba/envs/mmpbsa/bin "
+            f"$HOME/miniconda3/envs/{conda_env_target}/bin "
             f"$HOME/miniforge3/envs/{conda_env_target}/bin "
             f"$HOME/anaconda3/envs/{conda_env_target}/bin; do "
             '[ -x "$d/gmx_MMPBSA" ] && echo "$d/gmx_MMPBSA" && exit 0; done; '
@@ -77,7 +79,7 @@ if gmx_mmpbsa_bin is None and sys.platform == "win32":
         )
         try:
             wsl_path = subprocess.check_output(
-                [wsl_exe, "bash", "-lc", probe_cmd], text=True, stderr=subprocess.DEVNULL
+                [wsl_exe, "-e", "bash", "-lc", probe_cmd], text=True, stderr=subprocess.DEVNULL
             ).strip()
             if wsl_path:
                 gmx_mmpbsa_bin = wsl_path
@@ -89,9 +91,10 @@ if gmx_mmpbsa_bin is None and sys.platform == "win32":
 if gmx_mmpbsa_bin is None:
     print(f"[ERROR] 'gmx_MMPBSA' not found in PATH or '{conda_env_target}' environment.")
     if sys.platform == "win32":
-        print("        On Windows, install WSL2 + Conda 'gmxMMPBSA' (conda install -c conda-forge gmx_mmpbsa).")
+        print("        Click [Setup MM-PBSA Engine] in the app to install it inside WSL2,")
+        print("        or install a Conda env 'gmxMMPBSA' in WSL2 (conda install -c conda-forge gmx_mmpbsa).")
     else:
-        print("        Please ensure 'gmxMMPBSA' is installed in conda.")
+        print("        Click [Setup MM-PBSA Engine] in the app, or install 'gmx_mmpbsa' in a Conda env named 'gmxMMPBSA'.")
     sys.exit(1)
 
 # ==============================================================================
@@ -396,7 +399,7 @@ with open(log_file, "w") as log:
     if use_wsl:
         wsl_bin_dir = os.path.dirname(gmx_mmpbsa_bin)
         quoted_args = " ".join(__import__("shlex").quote(str(a)) for a in cmd)
-        exec_cmd = ["wsl", "bash", "-lc", f'export PATH="{wsl_bin_dir}:$PATH"; {quoted_args}']
+        exec_cmd = ["wsl", "-e", "bash", "-lc", f'export PATH="{wsl_bin_dir}:$PATH"; {quoted_args}']
     else:
         exec_cmd = cmd
     proc = subprocess.Popen(

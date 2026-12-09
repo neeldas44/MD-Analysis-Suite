@@ -47,8 +47,7 @@ jobs:
           pip install --prefer-binary numpy cython && pip install --prefer-binary -r requirements.txt
 
       - name: Pack embedded engines into GUI
-        run: |
-          python -c "import base64, os, pprint, re, zlib; scripts = ['rmsd.py', 'rmsf.py', 'gyr.py', 'sasa.py', 'calc_key_residues_sasa.py', 'ppi_contacts_nonMM.py', 'run_mmpbsa.py', 'ppi_contacts_MM.py', 'generate_mmpbsa_report.py', 'convert_mmpbsa_report.py', 'plot_ppi_summary.py', 'md_topology_utils.py', 'mmpbsa_bootstrap.py']; blobs = dict((fn,base64.b64encode(zlib.compress(open(fn, 'rb').read(), 9)).decode('ascii')) for fn in scripts if os.path.exists(fn)); src = open('md_analysis_suite_win.py', encoding='utf-8').read(); src = re.sub(r'EMBEDDED_ENGINES = \{.*?\n\}', 'EMBEDDED_ENGINES = ' + pprint.pformat(blobs), src, count=1, flags=re.DOTALL) if 'EMBEDDED_ENGINES = {}' not in src else src.replace('EMBEDDED_ENGINES = {}', 'EMBEDDED_ENGINES = ' + pprint.pformat(blobs), 1); open('md_analysis_suite_win.py', 'w', encoding='utf-8').write(src); print(f'[OK] Packed {len(blobs)} modules')"
+        run: python build.py pack
 
       - name: Build Standalone Binary
         run: |

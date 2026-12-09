@@ -1,5 +1,6 @@
 import glob
 import os
+import sys
 import re
 import matplotlib.pyplot as plt
 import numpy as np
@@ -113,7 +114,7 @@ has_cross = len(cross_series) > 0
 
 if not internal_series and not cross_series and not ligand_series:
     print("Error: No RMSD .xvg files found in the current directory.")
-    exit(1)
+    sys.exit(1)
 
 # ==============================================================================
 # 2. Strict Layout Routing & Consistent Panel Titling

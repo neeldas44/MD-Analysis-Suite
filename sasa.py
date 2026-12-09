@@ -1,5 +1,6 @@
 import glob
 import os
+import sys
 import matplotlib.pyplot as plt
 import mdtraj as md
 import numpy as np
@@ -33,7 +34,7 @@ for cand in ["protein_clean.pdb", "protein_clean.gro", "md.gro"]:
 
 if not os.path.exists(traj_file) or top_file is None:
     print(f"Error: Trajectory '{traj_file}' or valid topology file not found.")
-    exit(1)
+    sys.exit(1)
 
 print(f"Loading trajectory: '{traj_file}' with topology: '{top_file}'...")
 traj = md.load(traj_file, top=top_file)

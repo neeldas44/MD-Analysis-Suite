@@ -1,5 +1,6 @@
 import glob
 import os
+import sys
 import re
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
@@ -60,12 +61,12 @@ for candidate in ["rmsf_dimer_AB.xvg", "rmsf_complex.xvg", "rmsf_tetramer.xvg", 
 
 if rmsf_file is None:
     print("Error: No RMSF XVG files found in current directory.")
-    exit(1)
+    sys.exit(1)
 
 raw_data = read_xvg(rmsf_file)
 if raw_data is None or len(raw_data) == 0:
     print(f"Error: {rmsf_file} is empty or invalid.")
-    exit(1)
+    sys.exit(1)
 
 res_raw = raw_data[:, 0]
 rmsf_raw = raw_data[:, 1]
