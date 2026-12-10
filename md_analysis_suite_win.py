@@ -565,7 +565,7 @@ class MDPipelineGUI:
         """
         dlg = tk.Toplevel(self.root)
         dlg.title("MM/GBSA & MM/PBSA Calculation Parameters")
-        dlg.geometry("760x650")
+        # No fixed size: Tk fits the dialog to its content, so it isn't clipped under Windows display scaling.
         dlg.transient(self.root)
         dlg.grab_set()
 
