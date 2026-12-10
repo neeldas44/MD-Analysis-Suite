@@ -219,6 +219,8 @@ log, then run again with `dry_run = no`.
 - **Fixed:** metals followed no chain in MM-PBSA, and could even become the "ligand". Each is now
   attached to its nearest chain. SASA and contacts no longer count metals as ligands.
 - **Fixed:** apo systems with `SOL` water could be mistaken for ligand complexes in Stage 0.
+- **Fixed:** RMSF crashed (or showed only chains A+B) for systems with 3 or more chains.
+- **Fixed:** the MM-PBSA dialog was clipped at Windows display scaling; it now sizes to its content.
 
 ### v1.0.2
 - **Fixed:** the app showed *Not Responding* during SASA. SASA now runs in chunks and the GUI
