@@ -1,13 +1,184 @@
-# MD Analysis Suite
+# MD Analysis Suite — GROMACS Trajectory Analysis & MM-PBSA/MM-GBSA GUI
 
-Cross-platform GUI & batch post-processing pipeline for GROMACS equilibrium MD and MM-PBSA/GBSA free energy calculations.
+**MD Analysis Suite** is a free, cross-platform desktop GUI (Windows, Linux, macOS) that automates
+post-processing of **GROMACS molecular dynamics (MD) simulations**: PBC correction, **RMSD, RMSF,
+radius of gyration (Rg), SASA**, protein–ligand and protein–protein **contacts (hydrogen bonds,
+salt bridges, hydrophobic)**, and **MM-PBSA / MM-GBSA binding free energy** with
+[gmx_MMPBSA](https://github.com/Valdes-Tresanco-MS/gmx_MMPBSA), ending in publication-quality
+figures and an automated report (Markdown, LaTeX, Word).
 
-## Downloads (Zero Python Required)
-Download the standalone binary for your OS from **Releases**:
-- **Windows:** MD_Analysis_Suite-Windows-x64.exe
-- **Linux:** MD_Analysis_Suite-Linux-x64 (chmod +x MD_Analysis_Suite-Linux-x64 && ./MD_Analysis_Suite-Linux-x64)
-- **macOS:** MD_Analysis_Suite-macOS-arm64.zip
+Point it at one simulation folder or a parent folder holding many runs. It finds the production
+trajectory, works out the system type (apo protein, protein–ligand complex, homo-/hetero-oligomer)
+and runs the whole pipeline in batch. No scripting needed.
 
-## Self-Contained Architecture (v1.0.1)
-- **12 Embedded Analysis, Contact, Plotting & Reporting Engines:** Run 100% standalone inside the executable with zero external Python or GROMACS installation required.
-- **1-Click MM-PBSA & GROMACS Engine Setup ([Setup MM-PBSA Engine]):** Built-in cross-platform bootstrapper (mmpbsa_bootstrap.py) that automatically provisions **WSL2 + Ubuntu** (on Windows) and installs **Micromamba + gmx_MMPBSA + gromacs** into ~/.md_analysis_suite across Windows, Linux, and macOS (with automatic Rosetta osx-64 fallback on Apple Silicon).
+> Keywords: GROMACS analysis GUI, MD trajectory analysis tool, gmx_MMPBSA GUI, MM-PBSA calculation,
+> MM-GBSA binding free energy, protein-ligand MD analysis, RMSD RMSF plot, SASA calculation,
+> hydrogen bond analysis, molecular dynamics post-processing, drug discovery, computational biology.
+
+---
+
+## Features
+
+| Step | Module | Output |
+|---|---|---|
+| 0 | GROMACS PBC fix & prep (`trjconv -pbc cluster / nojump / fit`) | `md_noPBC.xtc`, `protein_clean.pdb/.tpr`, `index_custom.ndx`, `.xvg` metrics |
+| 1 | RMSD (backbone, ligand pocket drift, ligand internal) | `plot_rmsd_publication.png/.pdf`, CSV |
+| 2 | RMSF per residue (per chain) | `plot_rmsf_publication.png/.pdf`, CSV |
+| 3 | Radius of gyration (+ principal axes) | `plot_gyrate_publication.png/.pdf`, CSV |
+| 4 | Global SASA (complex, isolated protein, ligand, per chain) | SASA plots, time-series CSV |
+| 5 | Key-residue SASA & burial by ligand | per-residue burial table and plots |
+| 6 | Non-MM contacts: H-bonds, salt bridges, hydrophobic | contact occupancy plots, top-pairs card |
+| 7 | **gmx_MMPBSA** (MM-GBSA + MM-PBSA, per-residue decomposition) | `*_FINAL_RESULTS_MMPBSA.dat`, `*_ENERGIES.csv`, `*_DECOMP_MMPBSA.dat` |
+| 8 | MM per-residue decomposition plot | energetic hotspot plots |
+| 9–10 | Thermodynamic report | `.md`, `.tex`, `.docx` |
+| 11 | Master 4-panel summary figure | `System_master_ppi_summary.png/.pdf` |
+
+- **System auto-detection:** monomer, homo-/hetero-dimers to hexamers, ligands and cofactors.
+- **Batch mode:** queue many simulation folders and run them all in one go.
+- **Editable MM-PBSA parameters:** frame window (frame numbers or times such as `20ns`), interval,
+  `igb`, salt concentration, dielectric constants, decomposition cutoff.
+- **One-click engine setup:** the **[Setup MM-PBSA Engine]** button installs GROMACS + gmx_MMPBSA
+  + AmberTools into `~/.md_analysis_suite` with Micromamba (inside WSL2 on Windows).
+- **Customisable:** edit any analysis module from the GUI (**Edit Module Code…**). Overrides are
+  saved in `~/.md_analysis_suite/custom_engines`.
+
+---
+
+## Installation
+
+### Option A — Standalone app (no Python needed)
+
+Download the file for your OS from the
+[**latest release**](https://github.com/neeldas44/MD-Analysis-Suite/releases/latest):
+
+| OS | File | How to run |
+|---|---|---|
+| Windows 10/11 (x64) | `MD_Analysis_Suite-Windows-x64.exe` | Double-click. If SmartScreen warns, choose *More info → Run anyway*. |
+| Linux (x64) | `MD_Analysis_Suite-Linux-x64` | `chmod +x MD_Analysis_Suite-Linux-x64 && ./MD_Analysis_Suite-Linux-x64` |
+| macOS (Apple Silicon) | `MD_Analysis_Suite-macOS-arm64.zip` | Unzip, then right-click → *Open* the first time (the app is unsigned). Or run `xattr -d com.apple.quarantine MD_Analysis_Suite`. |
+
+The RMSD, RMSF, Rg, SASA, contact, plotting and report modules work immediately. **Step 0
+(GROMACS prep) and Step 7 (gmx_MMPBSA) need GROMACS and gmx_MMPBSA.** Install them as below.
+
+### Install GROMACS + gmx_MMPBSA (for Step 0 and MM-PBSA)
+
+**Easiest:** open the app and click **[Setup MM-PBSA Engine]**. It installs everything into
+`~/.md_analysis_suite/mamba/envs/mmpbsa`, and the pipeline finds it there automatically.
+
+- **Windows:** both tools run inside **WSL2**. The setup button enables WSL2 + Ubuntu if needed
+  (this may ask for administrator rights and a reboot), then installs the engine inside Ubuntu.
+  Or set it up yourself in PowerShell:
+  ```powershell
+  wsl --install -d Ubuntu
+  ```
+- **Linux:** needs `curl`, `bzip2` and `bash`. Nothing else.
+- **macOS:** the same as Linux. On Apple Silicon the setup falls back to Rosetta (`osx-64`) packages
+  where native ARM builds are missing.
+
+**Manual install (any OS, or inside WSL2):**
+```bash
+conda create -n mmpbsa -c conda-forge python=3.11 gmx_mmpbsa ambertools gromacs
+conda activate mmpbsa
+```
+The app also finds `gmx_MMPBSA` on your `PATH` or in common conda locations (`~/miniconda3`,
+`~/anaconda3`, `~/miniforge3`).
+
+### Option B — Run from source
+
+Requires Python 3.10+ with Tkinter.
+
+```bash
+git clone https://github.com/neeldas44/MD-Analysis-Suite.git
+cd MD-Analysis-Suite
+python -m pip install -r requirements.txt
+python md_analysis_suite_win.py
+```
+
+- **Linux:** install Tk first (`sudo apt install python3-tk` on Debian/Ubuntu, `sudo dnf install python3-tkinter` on Fedora).
+- **macOS:** use the python.org installer or `brew install python-tk`.
+
+From source, the GUI runs the `.py` modules next to it, so edits take effect at once.
+
+### Build the standalone app yourself
+
+```bash
+python build.py exe      # packs the modules into the GUI, runs PyInstaller, then restores the source
+```
+The result is in `dist/`. `python build.py check` verifies that every module is present.
+Pushing a `v*` tag makes GitHub Actions build the Windows, Linux and macOS binaries and attach
+them to a release.
+
+---
+
+## Quick start
+
+1. **Prepare your simulation folder.** For the full pipeline, use the standard GROMACS names:
+   ```
+   my_complex/
+   ├── md.tpr      # production run input
+   ├── md.xtc      # production trajectory
+   ├── md.gro      # final structure
+   └── topol.top   # topology (needed for MM-PBSA; toppar/ also searched)
+   ```
+2. **Add folders:** click **+ Add Folder (Auto-Discover)** and choose one run, or a parent folder to queue every
+   run inside it. Wildcards (`*.xtc`, `*.tpr`) pick production files automatically and skip
+   em/nvt/npt.
+3. **Pick the modules** you want. Use **Post-MMPBSA** to replot existing results without
+   re-running gmx_MMPBSA.
+4. Click **Run Batch Pipeline**. If MM-PBSA is selected, a parameter dialog opens first. Set the
+   frame window there, for example `startframe=1`, `endframe=50ns`, `interval=10`.
+5. Results (PNG + PDF figures, CSVs, reports) are written into each simulation folder.
+
+**Tip:** check that your ligand stays bound before trusting MM-PBSA. A large *Ligand In-Pocket
+Drift* RMSD (several nm) means it left the pocket. In that case, restrict the MM-PBSA window to
+the bound part of the trajectory.
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| "gmx_MMPBSA not found" | Click **[Setup MM-PBSA Engine]**, or install it as shown above. On Windows it must be installed **inside WSL2**. |
+| Stage 0 skipped ("md.tpr/md.xtc/md.gro incomplete") | Rename your production files to `md.*`, or run your own `trjconv` and provide `md_noPBC.xtc` + `protein_clean.pdb`. |
+| Stage 0 says outputs already exist | Delete `protein_clean.*` and the `*.xvg` files in the folder to force re-processing. |
+| macOS: "app is damaged / can't be opened" | `xattr -d com.apple.quarantine MD_Analysis_Suite`, then open it again. |
+| Linux: `No module named tkinter` (source install) | `sudo apt install python3-tk` |
+| Summary figure shows "No *_ENERGIES.csv Found" | MM-PBSA did not finish or failed. Check `*_mmpbsa.log` in the folder. |
+
+---
+
+## Changelog
+
+### v1.0.2
+- **Fixed:** the app showed *Not Responding* during SASA. SASA now runs in chunks and the GUI
+  stays responsive.
+- **Fixed:** an OpenMP race in mdtraj's SASA code randomly corrupted whole frames. Frames are now
+  cross-checked and recomputed when the checks disagree.
+- **New:** the MM-PBSA frame window accepts times (`20ns`) as well as frame numbers.
+- **Fixed:** when gmx_MMPBSA fails, the MM-dependent steps are skipped instead of drawing empty
+  figures.
+- **New:** Step 0 GROMACS PBC prep runs from the GUI (through WSL2 on Windows, native bash on
+  Linux/macOS), with live output.
+- **Fixed:** the WSL2 command quoting, the bundled modules, the Windows line endings and the macOS
+  bash 3.2 compatibility of Step 0.
+
+### v1.0.1
+- One-click MM-PBSA/WSL2 engine setup.
+
+---
+
+## Citation
+
+If MD Analysis Suite helps your research, please cite this repository:
+
+```
+Das, S. MD Analysis Suite: a cross-platform GUI for GROMACS trajectory analysis and MM-PBSA/MM-GBSA
+binding free energy. GitHub, https://github.com/neeldas44/MD-Analysis-Suite
+```
+
+Please also cite the tools it builds on:
+[GROMACS](https://www.gromacs.org),
+[gmx_MMPBSA](https://doi.org/10.1021/acs.jctc.1c00645) (Valdés-Tresanco et al., *J. Chem. Theory Comput.* 2021),
+[AmberTools](https://ambermd.org/AmberTools.php) and
+[MDTraj](https://doi.org/10.1016/j.bpj.2015.08.015) (McGibbon et al., *Biophys. J.* 2015).

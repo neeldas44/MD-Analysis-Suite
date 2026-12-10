@@ -124,7 +124,9 @@ if ligs:
     echo "--> [4/5] Building index_custom.ndx directly from protein_clean.pdb..."
 
     # Detect chains that actually contain genuine PROTEIN amino acids
-    mapfile -t CHAINS < <(awk '
+    # while-read instead of mapfile: macOS ships bash 3.2, which has no mapfile.
+    CHAINS=()
+    while IFS= read -r c; do CHAINS+=("$c"); done < <(awk '
         /^ATOM/ {
             res = substr($0, 18, 3)
             ch = substr($0, 22, 1)
