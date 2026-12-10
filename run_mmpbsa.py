@@ -150,9 +150,11 @@ if top_top is None:
         sys.exit(1)
 
 print(f"Reading frame headers from '{traj_file}'...")
-traj_info = md.open(traj_file)
-n_frames = len(traj_info)
-traj_info.close()
+with md.open(traj_file) as traj_info:
+    n_frames = len(traj_info)
+    _, head_times, _, _ = traj_info.read(n_frames=2)
+t0_ps = float(head_times[0])
+dt_ps = float(head_times[1] - head_times[0]) if len(head_times) > 1 else 1.0
 print(f"Verified trajectory: {n_frames} frames available.")
 
 # ==============================================================================
@@ -293,8 +295,18 @@ with open(ndx_file, "w") as f_ndx:
 # ==============================================================================
 in_file = "mmpbsa.in"
 gui_cfg = json.loads(os.environ.get("MD_MMPBSA_PARAMS_JSON", "{}")) if "json" in globals() else __import__("json").loads(os.environ.get("MD_MMPBSA_PARAMS_JSON", "{}"))
-start_f = int(gui_cfg["startframe"]) if gui_cfg.get("startframe", "auto").isdigit() else 1
-end_f = int(gui_cfg["endframe"]) if gui_cfg.get("endframe", "auto").isdigit() else n_frames
+def to_frame(val, default):
+    """Frame number, or a time like '20ns' converted to the 1-based frame at that time."""
+    v = str(val).strip().lower().replace(" ", "")
+    if v.endswith("ns"):
+        return min(n_frames, max(1, round((float(v[:-2]) * 1000.0 - t0_ps) / dt_ps) + 1))
+    return int(v) if v.isdigit() else default
+
+start_f = to_frame(gui_cfg.get("startframe", "auto"), 1)
+end_f = to_frame(gui_cfg.get("endframe", "auto"), n_frames)
+if start_f > end_f:
+    print(f"[ERROR] MM-PBSA start ({start_f}) is after end ({end_f}). Fix startframe/endframe.")
+    sys.exit(1)
 interval = int(gui_cfg["interval"]) if gui_cfg.get("interval", "auto").isdigit() else (10 if n_frames >= 500 else 1)
 temp_k = gui_cfg.get("temperature", "310.15")
 igb_val = gui_cfg.get("igb", "5")
@@ -363,7 +375,8 @@ print(f" Topology (-cp)     : {top_top}")
 print(f" Index File (-ci)   : {ndx_file}")
 print(f" Group 0 (Receptor) : {rec_desc}")
 print(f" Group 1 (Ligand)   : {lig_desc}")
-print(f" Evaluated Frames   : {start_f} to {end_f} (Interval: {interval})")
+print(f" Evaluated Frames   : {start_f} to {end_f} (Interval: {interval}) = "
+      f"{(t0_ps + (start_f - 1) * dt_ps) / 1000:.1f} to {(t0_ps + (end_f - 1) * dt_ps) / 1000:.1f} ns")
 print(f" Salt Concentration : 0.150 M (GB igb=5 / PB istrng=0.150)")
 print(f" Solvation Radii    : mbondi2 (radiopt=0), indi={indi_val}, exdi={exdi_val}")
 print(f" Per-Residue Decomp : Active (within 6 Å of interface)")
@@ -424,3 +437,4 @@ if proc.returncode == 0:
 else:
     banner("MMPBSA ENCOUNTERED AN ERROR")
     print(f"Process exited with error code {proc.returncode}. Check '{log_file}' for details.")
+    sys.exit(proc.returncode)

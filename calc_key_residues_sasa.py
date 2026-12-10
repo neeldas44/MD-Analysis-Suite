@@ -6,6 +6,20 @@ import mdtraj as md
 import numpy as np
 import pandas as pd
 
+
+# mdtraj's SASA C code holds the GIL for the whole call (freezing the GUI) and has an OpenMP race (shared loop
+# index in sasa.cpp) that randomly corrupts whole frames. Small chunks keep the GUI live; each chunk runs twice and
+# frames that disagree are recomputed alone (a single frame runs on one thread, so it cannot race).
+def shrake_rupley_chunked(traj, chunk=25, **kw):
+    parts = []
+    for i in range(0, traj.n_frames, chunk):
+        sub = traj[i:i + chunk]
+        a, b = md.shrake_rupley(sub, **kw), md.shrake_rupley(sub, **kw)
+        for k in np.nonzero((a != b).any(axis=1))[0]:
+            a[k] = md.shrake_rupley(sub[int(k)], **kw)[0]
+        parts.append(a)
+    return np.concatenate(parts)
+
 # ==============================================================================
 # Publication Styling
 # ==============================================================================
@@ -208,14 +222,14 @@ print("\nComputing Shrake-Rupley per-residue SASA (probe = 1.4 Å)...")
 
 # 1. Total Bound Complex (All protein chains + ligand)
 traj_prot = traj.atom_slice(prot_atom_idx)
-sasa_complex_all = md.shrake_rupley(traj, probe_radius=0.14, mode="residue") * 100.0  # Å²
+sasa_complex_all = shrake_rupley_chunked(traj, probe_radius=0.14, mode="residue") * 100.0  # Å²
 
 # Slice only protein residue SASA in the bound state
 prot_res_indices = [r.index for r in traj.topology.residues if r.name.upper() in std_aa]
 sasa_bound_protein_res = sasa_complex_all[:, prot_res_indices]
 
 # 2. Isolated Protein Receptor (Without Ligand, all protein chains together)
-sasa_receptor_no_lig_res = md.shrake_rupley(traj_prot, probe_radius=0.14, mode="residue") * 100.0
+sasa_receptor_no_lig_res = shrake_rupley_chunked(traj_prot, probe_radius=0.14, mode="residue") * 100.0
 
 # 3. Isolated Individual Protein Chains (For inter-chain burial)
 isolated_chain_sasa = {}
@@ -223,7 +237,7 @@ if num_chains > 1:
     for ch, info in chains_dict.items():
         ch_atom_indices = traj_prot.topology.select(f"resid >= {info['start_idx']} and resid < {info['end_idx']}")
         traj_ch = traj_prot.atom_slice(ch_atom_indices)
-        sasa_ch = md.shrake_rupley(traj_ch, probe_radius=0.14, mode="residue") * 100.0
+        sasa_ch = shrake_rupley_chunked(traj_ch, probe_radius=0.14, mode="residue") * 100.0
         isolated_chain_sasa[ch] = sasa_ch
 
 # ==============================================================================

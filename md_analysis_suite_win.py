@@ -61,8 +61,8 @@ PIPELINE_STEPS = [
 ]
 
 DEFAULT_MMPBSA_PARAMS = [
-    ("startframe", "1", "First trajectory frame to analyze"),
-    ("endframe", "auto", "Last frame ('auto' = full trajectory n_frames)"),
+    ("startframe", "1", "First frame, or a time like '20ns'"),
+    ("endframe", "auto", "Last frame, or a time like '100ns' ('auto' = end of trajectory)"),
     ("interval", "auto", "Frame stride ('auto' = 10 if >=500 frames else 1)"),
     ("temperature", "310.15", "Simulation temperature (K)"),
     ("igb", "5", "Generalized Born model (2=OBC1, 5=OBC2, 8=GBn2)"),
@@ -1033,6 +1033,7 @@ class MDPipelineGUI:
                         self.log(str(prompt) + "\n")
                     return self.gui_input_prompt(_s, _f, str(prompt))
 
+                script_ok = True
                 try:
                     os.chdir(folder)
                     sys.stdout = stream_proxy
@@ -1052,15 +1053,20 @@ class MDPipelineGUI:
                 except SystemExit as se:
                     if se.code not in (0, None):
                         self.log(f"[ERROR] {script} exited with code {se.code}\n")
-                        folder_ok = False
+                        script_ok = folder_ok = False
                 except Exception:
                     self.log(f"[EXCEPTION] Error in {script}:\n{traceback.format_exc()}\n")
-                    folder_ok = False
+                    script_ok = folder_ok = False
                 finally:
                     builtins.input = orig_input
                     sys.stdout = orig_stdout
                     sys.stderr = orig_stderr
                     os.chdir(orig_cwd)
+
+                # Every step after MM-PBSA reads its output; running them on missing/stale files makes empty or wrong figures.
+                if script == "run_mmpbsa.py" and not script_ok:
+                    self.log("[SKIP] MM-PBSA failed — skipping the MM-dependent steps for this folder.\n")
+                    break
 
             self._set_status(folder, "Done" if folder_ok else "Error")
 
