@@ -181,6 +181,11 @@ def score_xtc(filename, fullpath):
         score += 25
     if any(k in fn for k in ("nvt", "npt", "em", "min", "equil")):
         score -= 40
+    # Restarted runs: prefer the joined trajectory over its pieces (md_200ns_full vs md / md_continue).
+    if any(k in fn for k in ("full", "whole", "complete", "concat", "joined", "merged")):
+        score += 20
+    if any(k in fn for k in ("first", "part", "recover", "continue", "prev", "_cut")):
+        score -= 20
     try:
         score += min((os.path.getsize(fullpath) / (1024 * 1024)) * 0.05, 30)
     except OSError:

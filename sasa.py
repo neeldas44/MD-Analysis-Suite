@@ -66,7 +66,9 @@ std_aa = {
     "HSD", "HSE", "HSP", "HID", "HIE", "HIP", "CYX", "CYM", "ASH", "GLH", "LYN", "ARN"
 }
 std_water = {"SOL", "WAT", "HOH", "TIP3", "TIP4", "TIP5", "SPC", "SPCE"}
-std_ions = {"NA", "CL", "K", "POT", "SOD", "CLA", "CAL", "MG", "ZN", "CA", "CES", "BAR", "LIT", "RUB", "IOD", "BR"}
+# Metal cofactors (ZN2, MG2, FE...) are not ligands: keep them out of ligand SASA/contacts.
+std_ions = {"NA", "CL", "K", "POT", "SOD", "CLA", "CAL", "MG", "ZN", "CA", "CES", "BAR", "LIT", "RUB", "IOD", "BR",
+            "ZN2", "MG2", "CA2", "FE", "FE2", "FE3", "CU", "CU1", "CU2", "MN", "MN2", "CO", "CO2", "NI", "NI2", "CD", "CD2"}
 
 exclude_solv_ions = std_water | std_ions
 

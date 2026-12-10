@@ -16,9 +16,9 @@ DEFAULT_DIRS=(
     "suft_t58a_dimer"
 )
 
-TPR="md.tpr"
-XTC="md.xtc"
-GRO="md.gro"
+TPR="${MD_TPR:-md.tpr}"   # the GUI passes the files it resolved; md.* otherwise
+XTC="${MD_XTC:-md.xtc}"
+GRO="${MD_GRO:-md.gro}"
 
 format_ndx_group() {
     local target_ndx="$1"

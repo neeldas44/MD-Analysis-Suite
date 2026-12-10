@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import mdtraj as md
+import numpy as np
 
 # ==============================================================================
 # Helper Function: Terminal Formatting
@@ -166,13 +167,19 @@ std_aa = {
     "HSD", "HSE", "HSP", "HID", "HIE", "HIP", "CYX", "CYM", "ASH", "GLH", "LYN", "ARN"
 }
 std_water = {"SOL", "WAT", "HOH", "TIP3", "TIP4", "TIP5", "SPC", "SPCE"}
-std_ions = {"NA", "CL", "K", "POT", "SOD", "CLA", "CAL", "MG", "ZN", "CA", "CES", "BAR", "LIT", "RUB", "IOD", "BR"}
+std_ions = {"NA", "CL", "K", "POT", "SOD", "CLA", "CES", "BAR", "LIT", "RUB", "IOD", "BR"}
+# Metal cofactors kept by Stage 0. Each is attached to the protein chain it sits closest to,
+# so it always moves with that chain into the receptor or ligand group.
+metal_names = {"ZN", "ZN2", "MG", "MG2", "CA", "CA2", "CAL", "FE", "FE2", "FE3", "CU", "CU1", "CU2",
+               "MN", "MN2", "CO", "CO2", "NI", "NI2", "CD", "CD2"}
 exclude_solv = std_water | std_ions
 
 chains_dict = {}
 ligand_atoms = []
 ligand_resnames = set()
 lig_res_atoms = {}
+chain_xyz = {}
+metal_sites = []  # (atom_idx, resname, xyz)
 
 with open(top_pdb, "r") as f:
     for line in f:
@@ -181,20 +188,34 @@ with open(top_pdb, "r") as f:
             rname = line[17:20].strip().upper()
             res_idx = int(line[22:26].strip())
             ch = line[21].strip() or "A"
+            xyz = (float(line[30:38]), float(line[38:46]), float(line[46:54]))
 
             if rname in std_aa:
                 if ch not in chains_dict:
                     chains_dict[ch] = {"atoms": [], "residues": set()}
                 chains_dict[ch]["atoms"].append(atom_idx)
                 chains_dict[ch]["residues"].add(res_idx)
+                chain_xyz.setdefault(ch, []).append(xyz)
+            elif rname in metal_names:
+                metal_sites.append((atom_idx, rname, xyz))
             elif rname not in exclude_solv:
                 ligand_atoms.append(atom_idx)
                 ligand_resnames.add(rname)
                 lig_res_atoms.setdefault(rname, []).append(atom_idx)
 
+metal_chain = {}
+for atom_idx, rname, xyz in metal_sites:
+    dists = {ch: float(np.min(np.linalg.norm(np.asarray(c) - xyz, axis=1))) for ch, c in chain_xyz.items()}
+    if not dists:
+        continue
+    ch = min(dists, key=dists.get)
+    chains_dict[ch]["atoms"].append(atom_idx)
+    metal_chain[rname] = metal_chain.get(rname, set()) | {ch}
+    print(f" [METAL] {rname} (atom {atom_idx}) attached to chain {ch} ({dists[ch]:.1f} Å from nearest atom)")
+
 num_chains = len(chains_dict)
 has_ligand = len(ligand_atoms) > 0
-lig_name = list(ligand_resnames)[0] if has_ligand else ""
+lig_name = next(iter(lig_res_atoms), "")
 folder_name = os.path.basename(os.getcwd())
 
 # ==============================================================================
@@ -317,6 +338,9 @@ if rec_sel.lower() != "auto" or lig_sel.lower() != "auto":
             elif up in lig_res_atoms:
                 atoms += lig_res_atoms[up]
                 labels.append(up)
+            elif up in metal_chain:
+                print(f" [NOTE] {up} is already part of chain(s) {', '.join(sorted(metal_chain[up]))}; "
+                      f"it goes wherever that chain goes.")
             else:
                 print(f"[ERROR] '{tok}' is not a chain or residue here. Chains: {list(chains_dict)}"
                       f"{', reference names: ' + str(list(ref_map)) if ref_map else ''}"
