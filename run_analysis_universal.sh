@@ -66,34 +66,48 @@ process_directory() {
     # Dump baseline index non-interactively
     printf "q\n" | gmx make_ndx -f "$GRO" -o temp_prep.ndx > /dev/null 2>&1
 
-    # Detect small-molecule ligand/cofactor while filtering water & ions
-    LIG_GROUP_NAME=$(python3 -c "
+    # Detect every ligand and metal cofactor, filtering water, counter-ions and make_ndx's
+    # built-in groups. Line 1: organic ligands. Line 2: metal cofactors.
+    COFACTOR_INFO=$(python3 -c "
+groups, cur = {}, None
 with open('temp_prep.ndx') as f:
-    lines = [line.strip() for line in f if line.startswith('[')]
-groups = [l.strip('[] ') for l in lines]
+    for line in f:
+        if line.startswith('['):
+            cur = line.strip().strip('[] '); groups[cur] = 0
+        elif cur:
+            groups[cur] += len(line.split())
 std = {'System','Protein','Protein-H','C-alpha','Backbone','MainChain','MainChain+Cb',
        'MainChain+H','SideChain','SideChain-H','Prot-Masses','non-Protein','Other',
-       'Water','SOL','WAT','TIP3','TIP4','TIP5','NA','CL','K','POT','SOD','CLA',
-       'CAL','MG','ZN','CA','CES','BAR','LIT','RUB','IOD','BR','ZN2','MG2','CA2'}
-ligs = [g for g in groups if g not in std]
-if ligs:
-    print(ligs[0])
+       'Water','SOL','WAT','HOH','TIP3','TIP4','TIP5','SPC','SPCE','non-Water','Ion','Water_and_ions',
+       'NA','CL','K','POT','SOD','CLA','CES','BAR','LIT','RUB','IOD','BR'}
+metals = {'ZN','ZN2','MG','MG2','CA','CA2','CAL','FE','FE2','FE3','CU','CU1','CU2',
+          'MN','MN2','CO','CO2','NI','NI2','CD','CD2'}
+ligs = [g for g in groups if g not in std and g not in metals]
+# shortcut: a metal group with more than 20 ions is taken as bulk salt, not a cofactor; make it configurable if real systems need more
+mets = [g for g, n in groups.items() if g in metals and 0 < n <= 20]
+print(' '.join(ligs)); print(' '.join(mets))
 ")
+    LIGS_STR=$(echo "$COFACTOR_INFO" | sed -n 1p)
+    METALS_STR=$(echo "$COFACTOR_INFO" | sed -n 2p)
+    LIG_GROUP_NAME=${LIGS_STR%% *}   # first organic ligand drives the ligand RMSD/Rg calculations
 
     HAS_LIGAND=false
     EXTRACT_GROUP="Protein"
+    [[ -n "$LIG_GROUP_NAME" ]] && HAS_LIGAND=true
 
-    if [[ -n "$LIG_GROUP_NAME" ]]; then
-        HAS_LIGAND=true
-        echo "    >>> LIGAND / COFACTOR DETECTED: '$LIG_GROUP_NAME'"
-        
-        # Merge Protein and Ligand group
-        printf "\"Protein\" | \"%s\"\nq\n" "$LIG_GROUP_NAME" | \
+    if [[ -n "$LIGS_STR$METALS_STR" ]]; then
+        echo "    >>> LIGANDS DETECTED: '${LIGS_STR:-none}' | METAL COFACTORS KEPT: '${METALS_STR:-none}'"
+
+        # Merge Protein with every ligand and metal cofactor so none is stripped from the trajectory
+        MERGE_EXPR="\"Protein\""
+        for g in $LIGS_STR $METALS_STR; do MERGE_EXPR="$MERGE_EXPR | \"$g\""; done
+        printf "%s\nq\n" "$MERGE_EXPR" | \
             gmx make_ndx -f "$GRO" -n temp_prep.ndx -o temp_prep.ndx > /dev/null 2>&1
-        
-        EXTRACT_GROUP="Protein_${LIG_GROUP_NAME}"
+
+        EXTRACT_GROUP=$(grep '^\[' temp_prep.ndx | tail -1 | tr -d '[] ')
+        echo "    >>> Extraction group: '$EXTRACT_GROUP'"
     else
-        echo "    >>> No small-molecule ligand detected (Apo system)."
+        echo "    >>> No ligand or metal cofactor detected (Apo system)."
     fi
 
     # ----------------------------------------------------
@@ -162,8 +176,9 @@ if ligs:
 
     # Build dedicated Ligand groups if present
     if [ "$HAS_LIGAND" = true ]; then
-        atoms_lig_all=$(awk -v lname="$LIG_GROUP_NAME" '($1 == "HETATM") || ($4 == lname) || ($3 == lname) {print $2}' protein_clean.pdb)
-        atoms_lig_heavy=$(awk -v lname="$LIG_GROUP_NAME" '(($1 == "HETATM") || ($4 == lname) || ($3 == lname)) && ($2 !~ /^H/) && ($3 !~ /^H/) {print $2}' protein_clean.pdb)
+        # Match the residue name only (cols 18-21): metal cofactors are HETATM too and must not join the ligand RMSD
+        atoms_lig_all=$(awk -v lname="$LIG_GROUP_NAME" '/^(ATOM|HETATM)/ { r = substr($0, 18, 4); gsub(/ /, "", r); if (r == lname) print substr($0, 7, 5) + 0 }' protein_clean.pdb)
+        atoms_lig_heavy=$(awk -v lname="$LIG_GROUP_NAME" '/^(ATOM|HETATM)/ { r = substr($0, 18, 4); gsub(/ /, "", r); a = substr($0, 13, 4); gsub(/ /, "", a); if (r == lname && a !~ /^H/) print substr($0, 7, 5) + 0 }' protein_clean.pdb)
 
         format_ndx_group "index_custom.ndx" "Ligand" $atoms_lig_all
         format_ndx_group "index_custom.ndx" "Ligand_Heavy" $atoms_lig_heavy
