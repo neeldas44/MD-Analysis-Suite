@@ -1,9 +1,24 @@
 import glob
 import os
+import sys
 import matplotlib.pyplot as plt
 import mdtraj as md
 import numpy as np
 import pandas as pd
+
+
+# mdtraj's SASA C code holds the GIL for the whole call (freezing the GUI) and has an OpenMP race (shared loop
+# index in sasa.cpp) that randomly corrupts whole frames. Small chunks keep the GUI live; each chunk runs twice and
+# frames that disagree are recomputed alone (a single frame runs on one thread, so it cannot race).
+def shrake_rupley_chunked(traj, chunk=25, **kw):
+    parts = []
+    for i in range(0, traj.n_frames, chunk):
+        sub = traj[i:i + chunk]
+        a, b = md.shrake_rupley(sub, **kw), md.shrake_rupley(sub, **kw)
+        for k in np.nonzero((a != b).any(axis=1))[0]:
+            a[k] = md.shrake_rupley(sub[int(k)], **kw)[0]
+        parts.append(a)
+    return np.concatenate(parts)
 
 # ==============================================================================
 # Publication Styling
@@ -33,7 +48,7 @@ for cand in ["protein_clean.pdb", "protein_clean.gro", "md.gro"]:
 
 if not os.path.exists(traj_file) or top_file is None:
     print(f"Error: Trajectory '{traj_file}' or valid topology file not found.")
-    exit(1)
+    sys.exit(1)
 
 print(f"Loading trajectory: '{traj_file}' with topology: '{top_file}'...")
 traj = md.load(traj_file, top=top_file)
@@ -125,17 +140,17 @@ is_hp_res = np.array([r.name.upper() in hydrophobic_res for r in traj_prot.topol
 
 print("Computing Shrake-Rupley SASA (probe radius = 1.4 Å)...")
 # 1. System bound SASA
-sasa_all_atoms = md.shrake_rupley(traj, probe_radius=0.14, mode="atom") * 100.0
+sasa_all_atoms = shrake_rupley_chunked(traj, probe_radius=0.14, mode="atom") * 100.0
 sasa_bound_protein = np.sum(sasa_all_atoms[:, prot_atom_idx], axis=1)
 
 # 2. Isolated Protein SASA
-sasa_prot_res_isolated = md.shrake_rupley(traj_prot, probe_radius=0.14, mode="residue") * 100.0
+sasa_prot_res_isolated = shrake_rupley_chunked(traj_prot, probe_radius=0.14, mode="residue") * 100.0
 sasa_prot_total_isolated = np.sum(sasa_prot_res_isolated, axis=1)
 
 # 3. Ligand SASA
 if has_ligand:
     traj_lig = traj.atom_slice(lig_atom_idx)
-    sasa_lig_isolated = np.sum(md.shrake_rupley(traj_lig, probe_radius=0.14, mode="atom") * 100.0, axis=1)
+    sasa_lig_isolated = np.sum(shrake_rupley_chunked(traj_lig, probe_radius=0.14, mode="atom") * 100.0, axis=1)
     sasa_lig_bound = np.sum(sasa_all_atoms[:, lig_atom_idx], axis=1)
     delta_sasa_ligand = sasa_lig_isolated - sasa_lig_bound
 
@@ -254,7 +269,7 @@ else:
     for ch, (start, end) in chains_dict.items():
         ch_idx = traj_prot.topology.select(f"resid >= {start} and resid < {end}")
         traj_ch = traj_prot.atom_slice(ch_idx)
-        sasa_ch_res = md.shrake_rupley(traj_ch, probe_radius=0.14, mode="residue") * 100.0
+        sasa_ch_res = shrake_rupley_chunked(traj_ch, probe_radius=0.14, mode="residue") * 100.0
         sasa_ch_tot = np.sum(sasa_ch_res, axis=1)
 
         isolated_sasa_dict[ch] = (sasa_ch_tot, sasa_ch_res)

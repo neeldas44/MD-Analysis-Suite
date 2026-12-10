@@ -68,8 +68,10 @@ gmx_mmpbsa_bin = shutil.which("gmx_MMPBSA")
 if gmx_mmpbsa_bin is None and sys.platform == "win32":
     wsl_exe = shutil.which("wsl")
     if wsl_exe:
+        # First candidate is where [Setup MM-PBSA Engine] (mmpbsa_bootstrap.py) installs inside WSL2
         probe_cmd = (
-            f"for d in $HOME/miniconda3/envs/{conda_env_target}/bin "
+            "for d in $HOME/.md_analysis_suite/mamba/envs/mmpbsa/bin "
+            f"$HOME/miniconda3/envs/{conda_env_target}/bin "
             f"$HOME/miniforge3/envs/{conda_env_target}/bin "
             f"$HOME/anaconda3/envs/{conda_env_target}/bin; do "
             '[ -x "$d/gmx_MMPBSA" ] && echo "$d/gmx_MMPBSA" && exit 0; done; '
@@ -77,7 +79,7 @@ if gmx_mmpbsa_bin is None and sys.platform == "win32":
         )
         try:
             wsl_path = subprocess.check_output(
-                [wsl_exe, "bash", "-lc", probe_cmd], text=True, stderr=subprocess.DEVNULL
+                [wsl_exe, "-e", "bash", "-lc", probe_cmd], text=True, stderr=subprocess.DEVNULL
             ).strip()
             if wsl_path:
                 gmx_mmpbsa_bin = wsl_path
@@ -89,9 +91,10 @@ if gmx_mmpbsa_bin is None and sys.platform == "win32":
 if gmx_mmpbsa_bin is None:
     print(f"[ERROR] 'gmx_MMPBSA' not found in PATH or '{conda_env_target}' environment.")
     if sys.platform == "win32":
-        print("        On Windows, install WSL2 + Conda 'gmxMMPBSA' (conda install -c conda-forge gmx_mmpbsa).")
+        print("        Click [Setup MM-PBSA Engine] in the app to install it inside WSL2,")
+        print("        or install a Conda env 'gmxMMPBSA' in WSL2 (conda install -c conda-forge gmx_mmpbsa).")
     else:
-        print("        Please ensure 'gmxMMPBSA' is installed in conda.")
+        print("        Click [Setup MM-PBSA Engine] in the app, or install 'gmx_mmpbsa' in a Conda env named 'gmxMMPBSA'.")
     sys.exit(1)
 
 # ==============================================================================
@@ -147,9 +150,11 @@ if top_top is None:
         sys.exit(1)
 
 print(f"Reading frame headers from '{traj_file}'...")
-traj_info = md.open(traj_file)
-n_frames = len(traj_info)
-traj_info.close()
+with md.open(traj_file) as traj_info:
+    n_frames = len(traj_info)
+    _, head_times, _, _ = traj_info.read(n_frames=2)
+t0_ps = float(head_times[0])
+dt_ps = float(head_times[1] - head_times[0]) if len(head_times) > 1 else 1.0
 print(f"Verified trajectory: {n_frames} frames available.")
 
 # ==============================================================================
@@ -290,8 +295,18 @@ with open(ndx_file, "w") as f_ndx:
 # ==============================================================================
 in_file = "mmpbsa.in"
 gui_cfg = json.loads(os.environ.get("MD_MMPBSA_PARAMS_JSON", "{}")) if "json" in globals() else __import__("json").loads(os.environ.get("MD_MMPBSA_PARAMS_JSON", "{}"))
-start_f = int(gui_cfg["startframe"]) if gui_cfg.get("startframe", "auto").isdigit() else 1
-end_f = int(gui_cfg["endframe"]) if gui_cfg.get("endframe", "auto").isdigit() else n_frames
+def to_frame(val, default):
+    """Frame number, or a time like '20ns' converted to the 1-based frame at that time."""
+    v = str(val).strip().lower().replace(" ", "")
+    if v.endswith("ns"):
+        return min(n_frames, max(1, round((float(v[:-2]) * 1000.0 - t0_ps) / dt_ps) + 1))
+    return int(v) if v.isdigit() else default
+
+start_f = to_frame(gui_cfg.get("startframe", "auto"), 1)
+end_f = to_frame(gui_cfg.get("endframe", "auto"), n_frames)
+if start_f > end_f:
+    print(f"[ERROR] MM-PBSA start ({start_f}) is after end ({end_f}). Fix startframe/endframe.")
+    sys.exit(1)
 interval = int(gui_cfg["interval"]) if gui_cfg.get("interval", "auto").isdigit() else (10 if n_frames >= 500 else 1)
 temp_k = gui_cfg.get("temperature", "310.15")
 igb_val = gui_cfg.get("igb", "5")
@@ -360,7 +375,8 @@ print(f" Topology (-cp)     : {top_top}")
 print(f" Index File (-ci)   : {ndx_file}")
 print(f" Group 0 (Receptor) : {rec_desc}")
 print(f" Group 1 (Ligand)   : {lig_desc}")
-print(f" Evaluated Frames   : {start_f} to {end_f} (Interval: {interval})")
+print(f" Evaluated Frames   : {start_f} to {end_f} (Interval: {interval}) = "
+      f"{(t0_ps + (start_f - 1) * dt_ps) / 1000:.1f} to {(t0_ps + (end_f - 1) * dt_ps) / 1000:.1f} ns")
 print(f" Salt Concentration : 0.150 M (GB igb=5 / PB istrng=0.150)")
 print(f" Solvation Radii    : mbondi2 (radiopt=0), indi={indi_val}, exdi={exdi_val}")
 print(f" Per-Residue Decomp : Active (within 6 Å of interface)")
@@ -396,7 +412,7 @@ with open(log_file, "w") as log:
     if use_wsl:
         wsl_bin_dir = os.path.dirname(gmx_mmpbsa_bin)
         quoted_args = " ".join(__import__("shlex").quote(str(a)) for a in cmd)
-        exec_cmd = ["wsl", "bash", "-lc", f'export PATH="{wsl_bin_dir}:$PATH"; {quoted_args}']
+        exec_cmd = ["wsl", "-e", "bash", "-lc", f'export PATH="{wsl_bin_dir}:$PATH"; {quoted_args}']
     else:
         exec_cmd = cmd
     proc = subprocess.Popen(
@@ -421,3 +437,4 @@ if proc.returncode == 0:
 else:
     banner("MMPBSA ENCOUNTERED AN ERROR")
     print(f"Process exited with error code {proc.returncode}. Check '{log_file}' for details.")
+    sys.exit(proc.returncode)

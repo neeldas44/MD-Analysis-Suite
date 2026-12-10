@@ -1,5 +1,6 @@
 import glob
 import os
+import sys
 import re
 import matplotlib.pyplot as plt
 import numpy as np
@@ -83,14 +84,14 @@ has_ligand = ligand_file is not None
 
 if main_file is None and not chain_files and ligand_file is None:
     print("Error: No gyration XVG files found in current directory.")
-    exit(1)
+    sys.exit(1)
 
 ref_file = main_file if main_file is not None else (chain_files[0] if chain_files else ligand_file)
 main_data = read_gyrate_xvg(ref_file)
 
 if main_data is None or len(main_data) == 0:
     print(f"Error: '{ref_file}' is missing or empty.")
-    exit(1)
+    sys.exit(1)
 
 # Time unit scaling (convert ps -> ns if needed)
 time = main_data[:, 0]
