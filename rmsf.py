@@ -54,7 +54,8 @@ cwd_files = set(os.listdir("."))
 
 # Priority order for finding the primary RMSF file
 rmsf_file = None
-for candidate in ["rmsf_dimer_AB.xvg", "rmsf_complex.xvg", "rmsf_tetramer.xvg", "rmsf_calpha.xvg", "rmsf.xvg"]:
+# Whole complex first: rmsf_dimer_AB.xvg only covers chains A+B, which breaks systems with 3+ chains.
+for candidate in ["rmsf_complex.xvg", "rmsf_dimer_AB.xvg", "rmsf_tetramer.xvg", "rmsf_calpha.xvg", "rmsf.xvg"]:
     if candidate in cwd_files:
         rmsf_file = candidate
         break
