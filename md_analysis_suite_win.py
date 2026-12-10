@@ -73,6 +73,10 @@ DEFAULT_MMPBSA_PARAMS = [
     ("exdi", "80.0", "External solvent dielectric constant"),
     ("idecomp", "1", "Per-residue decomposition (1=1-4 EEL/VDW, 2=total)"),
     ("print_res", "within 6", "Interface decomposition cutoff (e.g. 'within 6')"),
+    ("receptor_chains", "auto", "Receptor: chains/residues, e.g. 'B,C' or 'PROB,PROC' or 'B,C,PLP'"),
+    ("ligand_chains", "auto", "Ligand: e.g. 'D,E' ('auto' = built-in split by chain count)"),
+    ("reference_pdb", "none", "Pre-simulation PDB in each folder, to use its chain IDs/segids"),
+    ("dry_run", "no", "yes = only show the split and write inputs; skip gmx_MMPBSA"),
 ]
 
 
@@ -177,6 +181,11 @@ def score_xtc(filename, fullpath):
         score += 25
     if any(k in fn for k in ("nvt", "npt", "em", "min", "equil")):
         score -= 40
+    # Restarted runs: prefer the joined trajectory over its pieces (md_200ns_full vs md / md_continue).
+    if any(k in fn for k in ("full", "whole", "complete", "concat", "joined", "merged")):
+        score += 20
+    if any(k in fn for k in ("first", "part", "recover", "continue", "prev", "_cut")):
+        score -= 20
     try:
         score += min((os.path.getsize(fullpath) / (1024 * 1024)) * 0.05, 30)
     except OSError:
@@ -556,7 +565,7 @@ class MDPipelineGUI:
         """
         dlg = tk.Toplevel(self.root)
         dlg.title("MM/GBSA & MM/PBSA Calculation Parameters")
-        dlg.geometry("680x510")
+        # No fixed size: Tk fits the dialog to its content, so it isn't clipped under Windows display scaling.
         dlg.transient(self.root)
         dlg.grab_set()
 
@@ -1066,6 +1075,9 @@ class MDPipelineGUI:
                 # Every step after MM-PBSA reads its output; running them on missing/stale files makes empty or wrong figures.
                 if script == "run_mmpbsa.py" and not script_ok:
                     self.log("[SKIP] MM-PBSA failed — skipping the MM-dependent steps for this folder.\n")
+                    break
+                if script == "run_mmpbsa.py" and str(mmpbsa_cfg.get("dry_run", "no")).strip().lower().startswith("y"):
+                    self.log("[SKIP] MM-PBSA dry run — skipping the MM-dependent steps for this folder.\n")
                     break
 
             self._set_status(folder, "Done" if folder_ok else "Error")

@@ -37,6 +37,11 @@ and runs the whole pipeline in batch. No scripting needed.
 - **Batch mode:** queue many simulation folders and run them all in one go.
 - **Editable MM-PBSA parameters:** frame window (frame numbers or times such as `20ns`), interval,
   `igb`, salt concentration, dielectric constants, decomposition cutoff.
+- **Choose the receptor and ligand chains** for MM-PBSA, by chain letter or by the chain IDs /
+  CHARMM-GUI segment names (PROA, PROB…) of your pre-simulation PDB, with a **dry run** to check
+  the split before spending hours on gmx_MMPBSA.
+- **Cofactors kept:** every organic ligand (e.g. PLP) and metal cofactor (Zn²⁺, Mg²⁺, Fe…) stays in
+  the processed trajectory, and each metal moves with the protein chain it is bound to.
 - **One-click engine setup:** the **[Setup MM-PBSA Engine]** button installs GROMACS + gmx_MMPBSA
   + AmberTools into `~/.md_analysis_suite` with Micromamba (inside WSL2 on Windows).
 - **Customisable:** edit any analysis module from the GUI (**Edit Module Code…**). Overrides are
@@ -120,6 +125,10 @@ them to a release.
    ├── md.gro      # final structure
    └── topol.top   # topology (needed for MM-PBSA; toppar/ also searched)
    ```
+   Other names work too: the app picks the production files automatically, and for restarted
+   runs it prefers the joined trajectory (e.g. `md_200ns_full.xtc` over `md.xtc` /
+   `md_continue.xtc`). Check the chosen files in the folder list, and use **Edit Selected Files**
+   to change them. Stage 0 processes exactly the files shown there.
 2. **Add folders:** click **+ Add Folder (Auto-Discover)** and choose one run, or a parent folder to queue every
    run inside it. Wildcards (`*.xtc`, `*.tpr`) pick production files automatically and skip
    em/nvt/npt.
@@ -135,12 +144,60 @@ the bound part of the trajectory.
 
 ---
 
+## Choosing the receptor and ligand for MM-PBSA
+
+By default (`auto`) the split depends on the system:
+
+| System | Receptor | Ligand |
+|---|---|---|
+| Protein + small molecule | all protein chains | the small molecule(s) |
+| 2 chains | chain A | chain B |
+| 4 chains | A + B | C + D |
+| 3, 5, 6… chains | chain A | all other chains |
+
+For protein–protein complexes, set the split yourself in the MM-PBSA dialog:
+
+| Field | Example | Meaning |
+|---|---|---|
+| `receptor_chains` | `PROB,PROC,PLP` | Chains (and organic cofactors by residue name) in the receptor |
+| `ligand_chains` | `PROA,PROF` | Chains in the ligand |
+| `reference_pdb` | `step3_input.pdb` | PDB in each folder whose chain IDs / segment names you are using |
+| `dry_run` | `yes` | Show the split and write `mmpbsa.in` + `mmpbsa_index.ndx`, but do not run gmx_MMPBSA |
+
+- **Chain names:** GROMACS renames chains A, B, C… in topology order. Either type those letters,
+  or set `reference_pdb` to the PDB you built the simulation from and use its names. CHARMM-GUI
+  PDBs have no chain IDs, so their segment names (PROA, PROB…) are used.
+- **Use the right reference:** chains are matched by order and checked by residue count. A PDB
+  that doesn't match the simulation (e.g. the original crystal structure) stops with a table
+  marking each mismatch.
+- **Metals** (Zn²⁺, Mg²⁺…) are attached automatically to the chain they sit closest to and go
+  wherever that chain goes; you don't need to list them.
+- **Organic cofactors** (e.g. PLP) must be listed by residue name. Any that aren't are left out of
+  the energy, and the log says so.
+- The dialog values apply to every folder in the batch, so batch together only systems with the
+  same chain layout.
+
+**Example: SufT as the ligand** (CHARMM-GUI systems, `reference_pdb = step3_input.pdb`):
+
+| System | `receptor_chains` | `ligand_chains` |
+|---|---|---|
+| SufU(Zn)–SufT₂ (PROA = SufU, PROB/PROC = SufT) | `PROA` | `PROB,PROC` |
+| SufS₂–SufU₂–SufT₂ hexamer (PROB/PROC = SufS, PROD/PROE = SufU, PROA/PROF = SufT) | `PROB,PROC,PROD,PROE,PLP` | `PROA,PROF` |
+
+Run once with `dry_run = yes` and check the *Group 0 (Receptor)* / *Group 1 (Ligand)* lines in the
+log, then run again with `dry_run = no`.
+
+---
+
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
 | "gmx_MMPBSA not found" | Click **[Setup MM-PBSA Engine]**, or install it as shown above. On Windows it must be installed **inside WSL2**. |
-| Stage 0 skipped ("md.tpr/md.xtc/md.gro incomplete") | Rename your production files to `md.*`, or run your own `trjconv` and provide `md_noPBC.xtc` + `protein_clean.pdb`. |
+| Stage 0 skipped ("Missing …") | Check the files chosen in the folder list, and fix them with **Edit Selected Files**. |
+| Stage 0 skipped ("already PBC-processed") | The selected trajectory is a `*noPBC*` file. Select the raw production `.xtc` to re-run Stage 0. |
+| MM-PBSA: "'X' is not a chain or residue here" | Use the chain letters or reference names the error lists, or set `reference_pdb`. |
+| MM-PBSA: reference "MISMATCH" table | `reference_pdb` is not the structure you simulated. Use the PDB the topology was built from (e.g. CHARMM-GUI `step3_input.pdb`). |
 | Stage 0 says outputs already exist | Delete `protein_clean.*` and the `*.xvg` files in the folder to force re-processing. |
 | macOS: "app is damaged / can't be opened" | `xattr -d com.apple.quarantine MD_Analysis_Suite`, then open it again. |
 | Linux: `No module named tkinter` (source install) | `sudo apt install python3-tk` |
@@ -149,6 +206,21 @@ the bound part of the trajectory.
 ---
 
 ## Changelog
+
+### v1.0.3
+- **New:** choose the MM-PBSA receptor and ligand (`receptor_chains`, `ligand_chains`) by chain
+  letter, by the chain IDs / segment names of a reference PDB, or by cofactor residue name.
+- **New:** an MM-PBSA dry run (`dry_run = yes`) that shows the split and prepares the inputs
+  without running gmx_MMPBSA.
+- **Fixed:** Stage 0 kept only the first cofactor. It now keeps every organic ligand and metal
+  cofactor (e.g. both PLPs and both Zn²⁺ of a SufS₂–SufU₂–SufT₂ hexamer).
+- **Fixed:** Stage 0 always processed `md.xtc`. It now uses the files selected in the GUI, and the
+  picker prefers joined trajectories of restarted runs.
+- **Fixed:** metals followed no chain in MM-PBSA, and could even become the "ligand". Each is now
+  attached to its nearest chain. SASA and contacts no longer count metals as ligands.
+- **Fixed:** apo systems with `SOL` water could be mistaken for ligand complexes in Stage 0.
+- **Fixed:** RMSF crashed (or showed only chains A+B) for systems with 3 or more chains.
+- **Fixed:** the MM-PBSA dialog was clipped at Windows display scaling; it now sizes to its content.
 
 ### v1.0.2
 - **Fixed:** the app showed *Not Responding* during SASA. SASA now runs in chunks and the GUI

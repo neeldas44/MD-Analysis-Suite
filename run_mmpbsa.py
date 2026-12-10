@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import mdtraj as md
+import numpy as np
 
 # ==============================================================================
 # Helper Function: Terminal Formatting
@@ -166,12 +167,19 @@ std_aa = {
     "HSD", "HSE", "HSP", "HID", "HIE", "HIP", "CYX", "CYM", "ASH", "GLH", "LYN", "ARN"
 }
 std_water = {"SOL", "WAT", "HOH", "TIP3", "TIP4", "TIP5", "SPC", "SPCE"}
-std_ions = {"NA", "CL", "K", "POT", "SOD", "CLA", "CAL", "MG", "ZN", "CA", "CES", "BAR", "LIT", "RUB", "IOD", "BR"}
+std_ions = {"NA", "CL", "K", "POT", "SOD", "CLA", "CES", "BAR", "LIT", "RUB", "IOD", "BR"}
+# Metal cofactors kept by Stage 0. Each is attached to the protein chain it sits closest to,
+# so it always moves with that chain into the receptor or ligand group.
+metal_names = {"ZN", "ZN2", "MG", "MG2", "CA", "CA2", "CAL", "FE", "FE2", "FE3", "CU", "CU1", "CU2",
+               "MN", "MN2", "CO", "CO2", "NI", "NI2", "CD", "CD2"}
 exclude_solv = std_water | std_ions
 
 chains_dict = {}
 ligand_atoms = []
 ligand_resnames = set()
+lig_res_atoms = {}
+chain_xyz = {}
+metal_sites = []  # (atom_idx, resname, xyz)
 
 with open(top_pdb, "r") as f:
     for line in f:
@@ -180,19 +188,34 @@ with open(top_pdb, "r") as f:
             rname = line[17:20].strip().upper()
             res_idx = int(line[22:26].strip())
             ch = line[21].strip() or "A"
+            xyz = (float(line[30:38]), float(line[38:46]), float(line[46:54]))
 
             if rname in std_aa:
                 if ch not in chains_dict:
                     chains_dict[ch] = {"atoms": [], "residues": set()}
                 chains_dict[ch]["atoms"].append(atom_idx)
                 chains_dict[ch]["residues"].add(res_idx)
+                chain_xyz.setdefault(ch, []).append(xyz)
+            elif rname in metal_names:
+                metal_sites.append((atom_idx, rname, xyz))
             elif rname not in exclude_solv:
                 ligand_atoms.append(atom_idx)
                 ligand_resnames.add(rname)
+                lig_res_atoms.setdefault(rname, []).append(atom_idx)
+
+metal_chain = {}
+for atom_idx, rname, xyz in metal_sites:
+    dists = {ch: float(np.min(np.linalg.norm(np.asarray(c) - xyz, axis=1))) for ch, c in chain_xyz.items()}
+    if not dists:
+        continue
+    ch = min(dists, key=dists.get)
+    chains_dict[ch]["atoms"].append(atom_idx)
+    metal_chain[rname] = metal_chain.get(rname, set()) | {ch}
+    print(f" [METAL] {rname} (atom {atom_idx}) attached to chain {ch} ({dists[ch]:.1f} Å from nearest atom)")
 
 num_chains = len(chains_dict)
 has_ligand = len(ligand_atoms) > 0
-lig_name = list(ligand_resnames)[0] if has_ligand else ""
+lig_name = next(iter(lig_res_atoms), "")
 folder_name = os.path.basename(os.getcwd())
 
 # ==============================================================================
@@ -260,6 +283,82 @@ else:
     lig_atoms = sorted(lig_atoms)
     rec_desc = f"Chain(s) {', '.join(rec_chains)} ({len(rec_atoms)} atoms)"
     lig_desc = f"Chain(s) {', '.join(lig_chains)} ({len(lig_atoms)} atoms)"
+
+# ------------------------------------------------------------------------------
+# 3b. User-chosen receptor / ligand from the MM-PBSA dialog (overrides the split above)
+# ------------------------------------------------------------------------------
+_sel_cfg = __import__("json").loads(os.environ.get("MD_MMPBSA_PARAMS_JSON", "{}"))
+rec_sel = str(_sel_cfg.get("receptor_chains", "auto")).strip()
+lig_sel = str(_sel_cfg.get("ligand_chains", "auto")).strip()
+
+if rec_sel.lower() != "auto" or lig_sel.lower() != "auto":
+    if "auto" in (rec_sel.lower(), lig_sel.lower()):
+        print("[ERROR] Set both receptor_chains and ligand_chains, or leave both as 'auto'.")
+        sys.exit(1)
+
+    # GROMACS re-letters chains A, B, C... in topology order, so the k-th protein chain of the
+    # pre-simulation PDB (chain ID, or CHARMM segid such as PROA) is the k-th chain here.
+    ref_map = {}
+    ref_pdb = str(_sel_cfg.get("reference_pdb", "none")).strip()
+    if ref_pdb.lower() not in ("", "none"):
+        if not os.path.exists(ref_pdb):
+            print(f"[ERROR] reference_pdb '{ref_pdb}' not found in {os.getcwd()}.")
+            sys.exit(1)
+        ref_ca = {}
+        with open(ref_pdb) as f:
+            for line in f:
+                if line.startswith("ATOM") and line[12:16].strip() == "CA" and line[17:20].strip().upper() in std_aa:
+                    key = (line[21].strip() or line[72:76].strip()).upper()
+                    ref_ca[key] = ref_ca.get(key, 0) + 1
+        clean_chains = list(chains_dict)
+        print(f"\n Reference PDB '{ref_pdb}' -> simulation chains:")
+        for (key, n_ref), ch in zip(ref_ca.items(), clean_chains):
+            n_sim = len(chains_dict[ch]["residues"])
+            print(f"   • {key:<6} ({n_ref} res)  ->  Chain {ch} ({n_sim} res){'' if n_ref == n_sim else '   <-- MISMATCH'}")
+            ref_map[key] = ch
+        if len(ref_ca) != len(clean_chains) or any(
+            ref_ca[k] != len(chains_dict[c]["residues"]) for k, c in ref_map.items()
+        ):
+            print(f"[ERROR] Reference has {len(ref_ca)} protein chains {list(ref_ca)}, simulation has "
+                  f"{len(clean_chains)} {clean_chains}, or residue counts differ. Is this the right reference PDB?")
+            sys.exit(1)
+
+    def resolve_selection(sel):
+        """'B,C' / 'PROB,PROC' (reference names) / residue names like 'PLP' -> (atoms, labels)."""
+        atoms, labels = [], []
+        for tok in [t.strip() for t in sel.replace(";", ",").replace("+", ",").split(",") if t.strip()]:
+            up = tok.upper()
+            if up in ref_map:
+                atoms += chains_dict[ref_map[up]]["atoms"]
+                labels.append(ref_map[up])
+            elif tok in chains_dict or up in chains_dict:
+                ch = tok if tok in chains_dict else up
+                atoms += chains_dict[ch]["atoms"]
+                labels.append(ch)
+            elif up in lig_res_atoms:
+                atoms += lig_res_atoms[up]
+                labels.append(up)
+            elif up in metal_chain:
+                print(f" [NOTE] {up} is already part of chain(s) {', '.join(sorted(metal_chain[up]))}; "
+                      f"it goes wherever that chain goes.")
+            else:
+                print(f"[ERROR] '{tok}' is not a chain or residue here. Chains: {list(chains_dict)}"
+                      f"{', reference names: ' + str(list(ref_map)) if ref_map else ''}"
+                      f"{', non-protein residues: ' + str(sorted(lig_res_atoms)) if lig_res_atoms else ''}")
+                sys.exit(1)
+        return sorted(set(atoms)), labels
+
+    rec_atoms, rec_labels = resolve_selection(rec_sel)
+    lig_atoms, lig_labels = resolve_selection(lig_sel)
+    if not rec_atoms or not lig_atoms or set(rec_atoms) & set(lig_atoms):
+        print("[ERROR] Receptor and ligand must both be non-empty and must not share any chain or residue.")
+        sys.exit(1)
+    rec_desc = f"{'+'.join(rec_labels)} ({len(rec_atoms)} atoms)"
+    lig_desc = f"{'+'.join(lig_labels)} ({len(lig_atoms)} atoms)"
+    sys_name = f"{folder_name}_{''.join(rec_labels)}_vs_{''.join(lig_labels)}"
+    left_out = sorted(r for r in lig_res_atoms if r not in rec_labels + lig_labels)
+    if left_out:
+        print(f" [NOTE] Not in receptor or ligand, so left out of the energy: {', '.join(left_out)}")
 
 print(f" System Name   : {sys_name}")
 print(f" Active PDB    : {top_pdb}")
@@ -401,6 +500,11 @@ else:
         print(f"Reloaded '{in_file}'. Ready.")
     else:
         print("Invalid response. Enter 'y' to run, 'n' to halt, or 'edit' to inspect 'mmpbsa.in'.")
+
+if str(gui_cfg.get("dry_run", "no")).strip().lower().startswith("y"):
+    banner("DRY RUN: inputs prepared, gmx_MMPBSA not started")
+    print(f" Check the receptor/ligand split above, '{in_file}' and '{ndx_file}', then set dry_run = no to run.")
+    sys.exit(0)
 
 # ==============================================================================
 # 7. Execution Dispatcher
