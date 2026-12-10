@@ -1,6 +1,6 @@
-# MD Analysis Suite — GROMACS Trajectory Analysis & MM-PBSA/MM-GBSA GUI
+# MDAnalysis Suite (GROMACS-GUI) — GROMACS Trajectory Analysis & MM-PBSA/MM-GBSA GUI
 
-**MD Analysis Suite** is a free, cross-platform desktop GUI (Windows, Linux, macOS) that automates
+**MDAnalysis Suite** (GROMACS-GUI) is a free, cross-platform desktop GUI (Windows, Linux, macOS) that automates
 post-processing of **GROMACS molecular dynamics (MD) simulations**: PBC correction, **RMSD, RMSF,
 radius of gyration (Rg), SASA**, protein–ligand and protein–protein **contacts (hydrogen bonds,
 salt bridges, hydrophobic)**, and **MM-PBSA / MM-GBSA binding free energy** with
