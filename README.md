@@ -258,11 +258,13 @@ log, then run again with `dry_run = no`.
 
 ## Changelog
 
-### Unreleased
+### v1.0.4
 - **New:** Membrane Properties — area per lipid, thickness, acyl-chain order parameters and protein
   insertion depth, for CHARMM36, AMBER Lipid21 and Martini 3 naming.
 - **New:** Channel Pore Profile — pore radius, lining hydrophobicity and water density along the
   permeation pathway with CHAP, plus pore-lining residues.
+- Both steps read the whole system, so they work with or without Stage 0, and each asks for its
+  own environment (`memb`, `chap`) only when you first switch it on.
 
 ### v1.0.3
 - **New:** choose the MM-PBSA receptor and ligand (`receptor_chains`, `ligand_chains`) by chain
