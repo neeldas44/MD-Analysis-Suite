@@ -28,6 +28,8 @@ and runs the whole pipeline in batch. No scripting needed.
 | 4 | Global SASA (complex, isolated protein, ligand, per chain) | SASA plots, time-series CSV |
 | 5 | Key-residue SASA & burial by ligand | per-residue burial table and plots |
 | 6 | Non-MM contacts: H-bonds, salt bridges, hydrophobic | contact occupancy plots, top-pairs card |
+| 6b | Membrane properties: area per lipid, thickness, chain order, protein depth | `plot_membrane_properties.png/.pdf`, `membrane_summary.txt`, CSVs |
+| 6c | Channel pore profile with **CHAP**: radius, hydrophobicity, water density | `plot_pore_profile.png/.pdf`, `pore_summary.txt`, `pore_lining_residues.csv` |
 | 7 | **gmx_MMPBSA** (MM-GBSA + MM-PBSA, per-residue decomposition) | `*_FINAL_RESULTS_MMPBSA.dat`, `*_ENERGIES.csv`, `*_DECOMP_MMPBSA.dat` |
 | 8 | MM per-residue decomposition plot | energetic hotspot plots |
 | 9–10 | Thermodynamic report | `.md`, `.tex`, `.docx` |
@@ -144,6 +146,55 @@ the bound part of the trajectory.
 
 ---
 
+## Membranes and channels
+
+Two optional steps work on the **whole system** (`md.xtc` + `md.tpr`/`md.gro`), not on the
+protein-only files Stage 0 writes, so they run with or without Stage 0. Both are off by default
+and each needs one extra environment, installed once:
+
+```bash
+micromamba create -n memb -c conda-forge python=3.11 mdanalysis lipyphilic matplotlib pandas
+micromamba create -n chap -c bioconda -c conda-forge chap_mddb
+```
+Use the app's own root prefix (`export MAMBA_ROOT_PREFIX=~/.md_analysis_suite/mamba`), and run
+both **inside WSL2** on Windows. If an environment is missing, the step prints this command and stops.
+
+### Membrane Properties
+
+Area per lipid and bilayer thickness over time, acyl-chain order parameters, and how deep the
+protein sits relative to the midplane. Lipid naming is read from the structure, so **CHARMM36**
+(`POPC`, `CHL1` ...), **AMBER Lipid21** (head and tails as separate residues: `PC`, `PA`, `OL`) and
+**Martini 3** all work. Order parameters pair each chain carbon with its hydrogens by distance, so
+no per-force-field hydrogen table is needed; Martini uses bead-to-bead vectors instead.
+
+Checked against a POPC bilayer: area per lipid 64.8 ± 0.4 Å², P–P thickness 38.3 Å, against
+experimental 64.3 Å² and ~39 Å ([Kučerka et al. 2011](https://doi.org/10.1016/j.bbamem.2011.07.022)).
+The order-parameter dip at the oleoyl C9=C10 double bond comes out as it should.
+
+Area per lipid is the box area divided by the lipids in one leaflet, so an **embedded protein's
+cross-section is counted as lipid area**, and the number is meaningless for a micelle, a monolayer
+or a strongly curved patch. Use a Voronoi method (lipyphilic) if you need per-lipid areas.
+
+### Channel Pore Profile (CHAP)
+
+For ion channels, transporters and any pore. The trajectory is first made whole and protein-centred
+(`gmx trjconv -pbc mol -center`), then [CHAP](https://www.channotation.org) traces the permeation
+pathway and reports along it: pore radius, the hydrophobicity of the lining, and water density —
+which is what shows a **hydrophobic gate** (a stretch wide enough for water but empty of it).
+Outputs include the radius profile with the 1.4 Å water radius marked, the narrowest-point radius
+over time, and a table of pore-lining residues. CHAP's own `chap/chap_out.obj` opens in a 3D viewer.
+
+- **Selection:** the pathway is traced through `Protein` by default. Set `CHAP_SEL_PATHWAY` to a
+  GROMACS selection (e.g. `chain A or chain B`) for one channel in a larger system, and
+  `CHAP_EXTRA_ARGS` for CHAP's own flags.
+- If CHAP stops with *"radius at initial probe position is infinite"*, the probe started outside
+  the protein: the selection is wrong, or that protein has no pore.
+- CHAP ships GROMACS 2025 and cannot read a 2026 `.tpr`, which is why it is given the `.gro`.
+
+CHAP: [Klesse, Rao, Sansom & Tucker, *J Mol Biol* **431**:3353 (2019)](https://doi.org/10.1016/j.jmb.2019.06.003).
+
+---
+
 ## Choosing the receptor and ligand for MM-PBSA
 
 By default (`auto`) the split depends on the system:
@@ -206,6 +257,12 @@ log, then run again with `dry_run = no`.
 ---
 
 ## Changelog
+
+### Unreleased
+- **New:** Membrane Properties — area per lipid, thickness, acyl-chain order parameters and protein
+  insertion depth, for CHARMM36, AMBER Lipid21 and Martini 3 naming.
+- **New:** Channel Pore Profile — pore radius, lining hydrophobicity and water density along the
+  permeation pathway with CHAP, plus pore-lining residues.
 
 ### v1.0.3
 - **New:** choose the MM-PBSA receptor and ligand (`receptor_chains`, `ligand_chains`) by chain

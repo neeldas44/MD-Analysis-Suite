@@ -53,6 +53,8 @@ PIPELINE_STEPS = [
     ("Global SASA", "sasa.py", True),
     ("Key Residues SASA", "calc_key_residues_sasa.py", True),
     ("Non-MM Contacts (H-Bonds / SB / Hydrophobic)", "ppi_contacts_nonMM.py", True),
+    ("Membrane Properties (area/lipid, thickness, order)", "membrane_analysis.py", False),
+    ("Channel Pore Profile (CHAP)", "chap_pore.py", False),
     ("Run gmx_MMPBSA", "run_mmpbsa.py", False),
     ("MM Per-Residue Decomposition Plot", "ppi_contacts_MM.py", True),
     ("Generate Thermodynamic Report (.md)", "generate_mmpbsa_report.py", True),
@@ -81,7 +83,7 @@ DEFAULT_MMPBSA_PARAMS = [
 
 
 # Non-step files the pipeline needs at runtime (packed by build.py alongside the step scripts).
-SUPPORT_FILES = ["run_analysis_universal.sh", "md_topology_utils.py"]
+SUPPORT_FILES = ["run_analysis_universal.sh", "md_topology_utils.py", "md_env.py"]
 
 
 def engine_names():
