@@ -30,6 +30,7 @@ and runs the whole pipeline in batch. No scripting needed.
 | 6 | Non-MM contacts: H-bonds, salt bridges, hydrophobic | contact occupancy plots, top-pairs card |
 | 6b | Membrane properties: area per lipid, thickness, chain order, protein depth | `plot_membrane_properties.png/.pdf`, `membrane_summary.txt`, CSVs |
 | 6c | Channel pore profile with **CHAP**: radius, hydrophobicity, water density | `plot_pore_profile.png/.pdf`, `pore_summary.txt`, `pore_lining_residues.csv` |
+| 6d | Free-energy landscape: G = −kT ln(P/P<sub>max</sub>) over RMSD and R<sub>g</sub> | `plot_fel.png/.pdf`, `fel_summary.txt` |
 | 7 | **gmx_MMPBSA** (MM-GBSA + MM-PBSA, per-residue decomposition) | `*_FINAL_RESULTS_MMPBSA.dat`, `*_ENERGIES.csv`, `*_DECOMP_MMPBSA.dat` |
 | 8 | MM per-residue decomposition plot | energetic hotspot plots |
 | 9–10 | Thermodynamic report | `.md`, `.tex`, `.docx` |
@@ -256,7 +257,75 @@ log, then run again with `dry_run = no`.
 
 ---
 
+## Free-energy landscape
+
+The **Free-Energy Landscape** step reuses the RMSD and radius-of-gyration files Stage 0 already
+writes, so it needs no extra input and runs in seconds.
+
+G = −kT ln(P/P<sub>max</sub>), which puts the deepest basin at 0 and makes every other point a
+relative cost. The scale is kT unless you set `MD_FEL_TEMPERATURE` to a temperature in kelvin, which
+switches the colour bar to kJ/mol:
+
+```bash
+set MD_FEL_TEMPERATURE=310.15     # Windows
+export MD_FEL_TEMPERATURE=310.15  # Linux/macOS
+```
+
+It picks the first file it finds — `rmsd_complex.xvg`, `rmsd_tetramer.xvg`, `rmsd_dimer_AB.xvg`,
+`rmsd_backbone.xvg`, `rmsd.xvg`, and the matching `gyrate_*.xvg` — so the whole assembly is used
+when one exists. `fel_summary.txt` records where the deepest basin sits and how much of the sampled
+area lies within 1 kT (or 1 kJ/mol) of it.
+
+### Plot style
+
+The header has a **Plot Style** box with two choices, applied to every step of the run:
+
+| Style | What it looks like |
+|---|---|
+| **Modern** (default) | the `mdviz` look — no top/right frame, light grey axes and labels, soft grid |
+| **Classic** | matplotlib's own defaults, which is how every figure before v1.0.4 was drawn |
+
+**RMSD** and **RMSF** change layout with the setting, not just colours:
+
+| Step | Modern | Classic |
+|---|---|---|
+| RMSD | `plot_rmsd_publication` = whole assembly in a large panel beside a per-chain grid; cross-chain drift and ligand RMSD get their own files (`plot_rmsd_crosschain`, `plot_rmsd_ligand`), each with a marginal distribution | one figure with up to three panels (a/b/c) and per-series means in the legend |
+| RMSF | one panel per chain on a shared y-scale, with the curve filled | all chains on one axes, with the SufT secondary-structure banner |
+
+Everything else (free-energy landscape aside) changes only through matplotlib's rcParams, so a step
+that hard-codes its own colours, fonts or grid keeps them; what changes there is the frame, the axis
+colours and the grid. Outside the GUI, set `MD_PLOT_STYLE=classic` to get the same effect.
+
+Two details worth knowing: the per-chain means that Classic prints in the RMSD legend are in
+`rmsd_summary_statistics.csv` either way, and the secondary-structure banner is SufT-specific, so it
+only ever appears in Classic and only for systems of that length.
+
+Each step now starts from a clean rcParams baseline, so the figure font multiplier no longer
+compounds from one step to the next within a run.
+
+Plotting lives in `mdviz.py`, a small shared module: the palette, the figure style, and chart
+helpers (`fel`, `rmsd_panel`, `rmsf_grid`, `rmsd_matrix`, `timeseries`, `stacked_area`,
+`contact_network`, `occupancy_bars`). Running `python mdviz.py` executes a self-check on synthetic
+data. Its `xvg()` reader converts ps to ns and drops frames that fall off the dominant time grid, so
+a restart saved at a finer interval no longer over-weights that window in a histogram or landscape.
+Comparing systems side by side (`mdviz.fel({"WT": (...), "T58A": (...)})`) shares one bin grid and
+one colour scale across the panels; the per-folder step plots one system at a time.
+
+---
+
 ## Changelog
+
+### Unreleased
+- **New:** Free-Energy Landscape step — G = −kT ln(P/P<sub>max</sub>) over RMSD and R<sub>g</sub>,
+  with `MD_FEL_TEMPERATURE` for kJ/mol.
+- **New:** `mdviz.py`, a shared plotting style and chart library the new step builds on. Existing
+  steps keep their own plot layouts for now.
+- **New:** Plot Style selector (Modern / Classic) in the header, or `MD_PLOT_STYLE=classic`. RMSD
+  and RMSF switch layout with it; the other steps switch style only.
+- **Fixed:** in a per-chain RMSF grid, chains of different lengths were cropped to the shortest
+  because the panels shared one x-axis.
+- **Fixed:** the figure font multiplier compounded across steps in a run, because each step
+  inherited the previous step's rcParams.
 
 ### v1.0.4
 - **New:** Membrane Properties — area per lipid, thickness, acyl-chain order parameters and protein

@@ -6,6 +6,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+# "Modern" draws the mdviz layouts; "classic" keeps the original panel figure.
+MODERN = os.environ.get("MD_PLOT_STYLE", "modern").strip().lower() != "classic"
+if MODERN:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import mdviz
+
 # ==============================================================================
 # Helper Function: Robust XVG Reader
 # ==============================================================================
@@ -233,10 +239,45 @@ for ax, series_list, color_palette, title, y_lbl in plot_axes:
             framealpha=0.95,
         )
 
-plt.tight_layout()
-plt.savefig("plot_rmsd_publication.png", dpi=600, bbox_inches="tight")
-plt.savefig("plot_rmsd_publication.pdf", bbox_inches="tight")
-plt.close()
+written = ["plot_rmsd_publication.png", "plot_rmsd_publication.pdf"]
+if MODERN:
+    # The panel figure above was only needed for the statistics; redraw in mdviz layouts.
+    plt.close(fig)
+    chain_paths = {label: f for label, f in internal_series if label.startswith("Chain ")}
+    assembly = next((f for label, f in internal_series if not label.startswith("Chain ")), None)
+    if chain_paths:
+        fig = mdviz.rmsd_panel(chain_paths, overall=assembly)
+    else:
+        fig = mdviz.timeseries({label: f for label, f in internal_series})
+    mdviz.title(fig, "Backbone stability")
+    for ext in ("png", "pdf"):
+        fig.savefig(f"plot_rmsd_publication.{ext}", **mdviz.SAVE)
+    plt.close(fig)
+
+    # Cross-chain drift and ligand RMSD get their own figure in this layout.
+    for series, stem, ylabel, heading in (
+        (cross_series, "plot_rmsd_crosschain", "Relative RMSD (nm)", "Relative inter-subunit drift"),
+        (ligand_series, "plot_rmsd_ligand", "Ligand RMSD (nm)", "Ligand stability in the binding pocket"),
+    ):
+        if not series:
+            continue
+        f2 = mdviz.timeseries({label: path for label, path in series}, ylabel=ylabel)
+        mdviz.title(f2, heading)
+        for ext in ("png", "pdf"):
+            f2.savefig(f"{stem}.{ext}", **mdviz.SAVE)
+            written.append(f"{stem}.{ext}")
+        plt.close(f2)
+else:
+    plt.tight_layout()
+    plt.savefig("plot_rmsd_publication.png", dpi=600, bbox_inches="tight")
+    plt.savefig("plot_rmsd_publication.pdf", bbox_inches="tight")
+    plt.close()
+    # The classic figure carries these series in its own panels; drop any modern-only
+    # files from an earlier run so the folder does not mix the two layouts.
+    for stale in ("plot_rmsd_crosschain", "plot_rmsd_ligand"):
+        for ext in ("png", "pdf"):
+            if os.path.exists(f"{stale}.{ext}"):
+                os.remove(f"{stale}.{ext}")
 
 # Save Statistics Table
 df_stats = pd.DataFrame(summary_stats)
@@ -248,5 +289,5 @@ print("-" * 70)
 for _, r in df_stats.iterrows():
     print(f"{r['Metric']:<32} {r['Mean_nm']:<12.3f} {r['Std_nm']:<12.3f} {r['Max_nm']:<10.3f}")
 print("=" * 70)
-print(f"Saved: plot_rmsd_publication.png & .pdf (Evaluated up to {global_max_time:.1f} ns)")
+print(f"Saved: {', '.join(written)} (Evaluated up to {global_max_time:.1f} ns)")
 print("Saved: rmsd_summary_statistics.csv\n")

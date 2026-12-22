@@ -53,6 +53,7 @@ PIPELINE_STEPS = [
     ("Global SASA", "sasa.py", True),
     ("Key Residues SASA", "calc_key_residues_sasa.py", True),
     ("Non-MM Contacts (H-Bonds / SB / Hydrophobic)", "ppi_contacts_nonMM.py", True),
+    ("Free-Energy Landscape (RMSD vs Rg)", "fel.py", True),
     ("Membrane Properties (area/lipid, thickness, order)", "membrane_analysis.py", False),
     ("Channel Pore Profile (CHAP)", "chap_pore.py", False),
     ("Run gmx_MMPBSA", "run_mmpbsa.py", False),
@@ -83,7 +84,7 @@ DEFAULT_MMPBSA_PARAMS = [
 
 
 # Non-step files the pipeline needs at runtime (packed by build.py alongside the step scripts).
-SUPPORT_FILES = ["run_analysis_universal.sh", "md_topology_utils.py", "md_env.py"]
+SUPPORT_FILES = ["run_analysis_universal.sh", "md_topology_utils.py", "md_env.py", "mdviz.py"]
 
 
 def engine_names():
@@ -370,6 +371,7 @@ class MDPipelineGUI:
 
         self.ui_scale = tk.DoubleVar(value=1.10)
         self.plot_font_scale = tk.DoubleVar(value=1.00)
+        self.plot_style = tk.StringVar(value="Modern")
 
         self.font_ui = tkfont.Font(family="Segoe UI", size=11)
         self.font_ui_bold = tkfont.Font(family="Segoe UI", size=11, weight="bold")
@@ -455,6 +457,12 @@ class MDPipelineGUI:
         self.lbl_ui_pct = ttk.Label(scale_box, text="110%", width=5, anchor=tk.CENTER)
         self.lbl_ui_pct.pack(side=tk.LEFT, padx=2)
         ttk.Button(scale_box, text="A+", width=3, command=lambda: self.step_ui_scale(0.1)).pack(side=tk.LEFT, padx=(0, 14))
+
+        ttk.Label(scale_box, text="Plot Style:").pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Combobox(
+            scale_box, textvariable=self.plot_style, values=["Modern", "Classic"],
+            state="readonly", width=8, font=self.font_ui
+        ).pack(side=tk.LEFT, padx=(0, 14))
 
         ttk.Label(scale_box, text="Figure Font Multiplier:").pack(side=tk.LEFT, padx=(0, 4))
         ttk.Spinbox(
@@ -976,7 +984,8 @@ class MDPipelineGUI:
 
         thread = threading.Thread(
             target=self._run_worker,
-            args=(list(self.targets.items()), active_scripts, float(self.plot_font_scale.get()), dict(self.mmpbsa_params)),
+            args=(list(self.targets.items()), active_scripts, float(self.plot_font_scale.get()),
+                  dict(self.mmpbsa_params), self.plot_style.get()),
             daemon=True,
         )
         thread.start()
@@ -985,7 +994,7 @@ class MDPipelineGUI:
         self.stop_requested = True
         self.log("\n[STOP] Stop requested — halting after active module...\n")
 
-    def _run_worker(self, items, scripts, fig_font_mult, mmpbsa_cfg):
+    def _run_worker(self, items, scripts, fig_font_mult, mmpbsa_cfg, plot_style="Modern"):
         import matplotlib as mpl
         mpl.use("Agg")
 
@@ -1020,6 +1029,7 @@ class MDPipelineGUI:
 
                 os.environ["MPLBACKEND"] = "Agg"
                 os.environ["MD_FIG_FONT_SCALE"] = str(fig_font_mult)
+                os.environ["MD_PLOT_STYLE"] = "classic" if plot_style == "Classic" else "modern"
                 os.environ["MD_XTC"] = resolved["xtc"]
                 os.environ["MD_TPR"] = resolved["tpr"]
                 os.environ["MD_GRO"] = resolved["gro"]
@@ -1050,6 +1060,17 @@ class MDPipelineGUI:
                     sys.stdout = stream_proxy
                     sys.stderr = stream_proxy
                     builtins.input = hooked_input
+
+                    # Reset to the chosen style first: every script shares this process, so
+                    # without it one script's rcParams (and the font multiplier) carry into
+                    # the next.
+                    mpl.rcdefaults()
+                    mpl.use("Agg")
+                    if plot_style != "Classic":
+                        if self.runtime_dir not in sys.path:
+                            sys.path.insert(0, self.runtime_dir)
+                        import mdviz
+                        mdviz.apply()
 
                     base_rc = {
                         k: mpl.rcParams[k]

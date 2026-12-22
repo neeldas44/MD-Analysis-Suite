@@ -7,6 +7,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+# "Modern" draws the mdviz per-chain grid; "classic" keeps the original single-axes figure
+# with its secondary-structure banner.
+MODERN = os.environ.get("MD_PLOT_STYLE", "modern").strip().lower() != "classic"
+if MODERN:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import mdviz
+
 # ==============================================================================
 # Helper Function: Robust XVG Reader
 # ==============================================================================
@@ -159,6 +166,7 @@ else:
 # ==============================================================================
 chain_colors = ["#02818a", "#d95f02", "#7570b3", "#e7298a", "#66a61e"]
 stats_records = []
+modern_chains = {}
 
 if is_oligomer:
     curr_idx = 0
@@ -179,6 +187,7 @@ if is_oligomer:
             "Peak_Residue": peak_res
         })
 
+        modern_chains[f"Chain {ch_name}"] = sub_rmsf
         color = chain_colors[c_i % len(chain_colors)]
         ax1.plot(
             res_axis, sub_rmsf,
@@ -205,6 +214,7 @@ else:
         "Peak_Residue": peak_res
     })
 
+    modern_chains["Monomer"] = rmsf_raw
     ax1.plot(
         res_raw, rmsf_raw,
         label=f"Monomer ($C_\\alpha$) ({mean_val:.2f} ± {std_val:.2f} nm)",
@@ -228,15 +238,28 @@ ax1.legend(
     fontsize=8.8,
 )
 
-plt.tight_layout()
-if show_ss:
-    plt.subplots_adjust(hspace=0.04)
-
 out_png = "plot_rmsf_publication.png"
 out_pdf = "plot_rmsf_publication.pdf"
-plt.savefig(out_png, dpi=600, bbox_inches="tight")
-plt.savefig(out_pdf, bbox_inches="tight")
-plt.close()
+
+if MODERN:
+    # The axes above were only needed for the statistics; redraw as a per-chain grid.
+    # Note: the SufT secondary-structure banner is a classic-style feature and is not drawn here.
+    plt.close(fig)
+    n_cols = min(3, len(modern_chains))
+    n_rows = int(np.ceil(len(modern_chains) / n_cols))
+    fig = mdviz.rmsf_grid(modern_chains, ncols=n_cols, residue_axis=True,
+                          figsize=(4.0 * n_cols + 0.6, 2.8 * n_rows + 0.8))
+    mdviz.title(fig, "Per-residue flexibility")
+    fig.savefig(out_png, **mdviz.SAVE)
+    fig.savefig(out_pdf, **mdviz.SAVE)
+    plt.close(fig)
+else:
+    plt.tight_layout()
+    if show_ss:
+        plt.subplots_adjust(hspace=0.04)
+    plt.savefig(out_png, dpi=600, bbox_inches="tight")
+    plt.savefig(out_pdf, bbox_inches="tight")
+    plt.close()
 
 # Save Statistics
 df_stats = pd.DataFrame(stats_records)
