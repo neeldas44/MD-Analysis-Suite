@@ -315,7 +315,7 @@ one colour scale across the panels; the per-folder step plots one system at a ti
 
 ## Changelog
 
-### Unreleased
+### v1.0.5
 - **New:** Free-Energy Landscape step — G = −kT ln(P/P<sub>max</sub>) over RMSD and R<sub>g</sub>,
   with `MD_FEL_TEMPERATURE` for kJ/mol.
 - **New:** `mdviz.py`, a shared plotting style and chart library the new step builds on. Existing
