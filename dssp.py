@@ -29,6 +29,20 @@ CODES = [("H", "Helix", mdviz.SERIES[0]),
 MAX_COLS = 1800          # columns in the timeline image; beyond this nothing is visible
 
 
+def time_axis(traj, times=None):
+    """Frame times in ns, and the label to use, or frame numbers when there is no clock.
+
+    mdtraj reports time in ps, always. Dividing only when the numbers look large
+    mislabels any run of a nanosecond or less, where the picosecond values are already
+    small: a 500 ps run came out as 0-500 marked "ns".
+    """
+    t = np.asarray(traj.time if times is None else times, dtype=float)
+    n = t.size
+    if n == 0 or not np.any(np.isfinite(t)) or np.allclose(t, 0):
+        return np.arange(n, dtype=float), "Frame"
+    return t / 1000.0, "Time (ns)"
+
+
 def peptide_atoms(topology):
     """Every atom of every residue that has a C-alpha, and the names that selector misses.
 
@@ -36,13 +50,16 @@ def peptide_atoms(topology):
     is simply not protein to it. Constant-pH topologies rename every titratable residue
     (ASPT, GLUT, HSPT, LYST, ARGT), and on such a system the whitelist silently drops a
     quarter of the chain: the percentages would then be over the wrong denominator, which
-    is worse than refusing to run. Having a C-alpha is the property that actually matters
-    here, so that is what is used.
+    is worse than refusing to run. Carrying a full N-CA-C backbone is the property that
+    actually matters here, so that is what is used.
     """
     named = set(topology.select("protein").tolist())
+    # N, CA and C together, not CA alone: a lone CA atom is a calcium ion, and DSSP
+    # cannot assign a residue without the rest of its backbone anyway
     ca_res = set()
-    for i in topology.select("name CA"):
-        ca_res.add(topology.atom(int(i)).residue.index)
+    for res in topology.residues:
+        if {"N", "CA", "C"} <= {a.name for a in res.atoms}:
+            ca_res.add(res.index)
     atoms = [a.index for a in topology.atoms if a.residue.index in ca_res]
     missed = sorted({topology.residue(i).name for i in ca_res
                      if not any(a.index in named for a in topology.residue(i).atoms)})
@@ -72,8 +89,8 @@ def main():
         sys.exit(1)
     if missed:
         print("Note: including residues the standard protein selector does not know: "
-              "{}. They have C-alphas, so they are part of the chain.".format(
-                  ", ".join(missed)))
+              "{}. They carry a full N-CA-C backbone, so they are part of the "
+              "chain.".format(", ".join(missed)))
     traj = traj.atom_slice(protein)
 
     print("Assigning secondary structure over {} frames...".format(traj.n_frames))
@@ -85,9 +102,7 @@ def main():
     unassigned = int((simple == "NA").all(axis=0).sum())
     labels = ["{}{}".format(r.name, r.resSeq) for r in residues]
 
-    time_ns = traj.time / 1000.0 if np.nanmax(traj.time) > 1000.0 else traj.time
-    if time_ns.size != traj.n_frames or np.allclose(time_ns, 0):
-        time_ns = np.arange(traj.n_frames, dtype=float)
+    time_ns, tlabel = time_axis(traj)
 
     # ---------------------------------------------------------- composition
     fractions = {}
@@ -119,14 +134,14 @@ def main():
     ax_map.imshow(grid_small, aspect="auto", interpolation="nearest", cmap=cmap,
                   norm=BoundaryNorm([-.5, .5, 1.5, 2.5], cmap.N),
                   extent=[float(t_small[0]), float(t_small[-1]), len(labels), 0])
-    ax_map.set(xlabel="Time (ns)", ylabel="Residue index", title="Per-residue assignment")
+    ax_map.set(xlabel=tlabel, ylabel="Residue index", title="Per-residue assignment")
     ax_map.grid(False)
     # no legend here: the panel below uses the same three colours and carries one, and two
     # legends an inch apart collided
 
     for (_, name, colour) in CODES:
         ax_comp.plot(time_ns, fractions[name], color=colour, linewidth=2, label=name)
-    ax_comp.set(xlabel="Time (ns)", ylabel="Share of residues (%)",
+    ax_comp.set(xlabel=tlabel, ylabel="Share of residues (%)",
                 title="Composition over time", ylim=(0, 100))
     ax_comp.legend(ncol=3, loc="upper center", bbox_to_anchor=(.5, 1.26))
 

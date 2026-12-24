@@ -2,6 +2,10 @@ numpy
 pandas
 matplotlib
 mdtraj
+# imported directly by the clustering and free-energy engines, not only through mdtraj
+scipy
 python-docx
 pillow
+# the front end that build.py freezes
+PySide6
 pyinstaller

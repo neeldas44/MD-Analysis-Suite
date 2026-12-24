@@ -25,6 +25,36 @@ import mdviz
 MAX_ATOMS = 2500         # a 3N x 3N matrix: 2500 C-alphas is a 7500^2 eigenproblem already
 
 
+def backbone_ca(topology):
+    """C-alpha atoms of residues that also carry N and C.
+
+    "name CA" on its own also matches a calcium ion, which .gro files write as CA with no
+    element field to tell it apart. One diffusing ion joining the superposition can
+    dominate PC1 or smear the RMSD matrix, and nothing in the output would say so.
+    Requiring the rest of the backbone is what distinguishes a residue from an ion.
+    """
+    out = []
+    for res in topology.residues:
+        names = {a.name: a.index for a in res.atoms}
+        if "CA" in names and "N" in names and "C" in names:
+            out.append(names["CA"])
+    return np.array(out, dtype=int)
+
+
+def time_axis(traj, times=None):
+    """Frame times in ns, and the label to use, or frame numbers when there is no clock.
+
+    mdtraj reports time in ps, always. Dividing only when the numbers look large
+    mislabels any run of a nanosecond or less, where the picosecond values are already
+    small: a 500 ps run came out as 0-500 marked "ns".
+    """
+    t = np.asarray(traj.time if times is None else times, dtype=float)
+    n = t.size
+    if n == 0 or not np.any(np.isfinite(t)) or np.allclose(t, 0):
+        return np.arange(n, dtype=float), "Frame"
+    return t / 1000.0, "Time (ns)"
+
+
 def pick_files():
     for cand in ("protein_clean.pdb", "protein_clean.gro", "md.gro"):
         if os.path.exists(cand):
@@ -41,16 +71,14 @@ def main():
 
     print("Loading '{}' with '{}'...".format(traj_file, top_file))
     traj = md.load(traj_file, top=top_file)
-    sel = traj.topology.select("name CA")
+    sel = backbone_ca(traj.topology)
     if sel.size < 3:
-        sel = traj.topology.select("protein and backbone")
-    if sel.size < 3:
-        print("Error: fewer than three C-alpha/backbone atoms; nothing to decompose.")
+        print("Error: fewer than three complete residues (N, CA, C); nothing to decompose.")
         sys.exit(1)
     if sel.size > MAX_ATOMS:
-        sel = sel[:: int(np.ceil(sel.size / float(MAX_ATOMS)))]
-        print("Large system: using every {}th C-alpha ({} atoms).".format(
-            int(np.ceil(len(sel) / float(MAX_ATOMS))) or 1, sel.size))
+        stride = int(np.ceil(sel.size / float(MAX_ATOMS)))
+        sel = sel[::stride]      # report the stride before sel is replaced by the subset
+        print("Large system: using every {}th C-alpha ({} atoms).".format(stride, sel.size))
     traj = traj.atom_slice(sel)
     if traj.n_frames < 3:
         print("Error: {} frames is too few for a covariance matrix.".format(traj.n_frames))
@@ -76,18 +104,18 @@ def main():
     explained = vals / total * 100.0 if total > 0 else np.zeros_like(vals)
     proj = X.dot(vecs[:, :10])
 
-    time_ns = traj.time / 1000.0 if np.nanmax(traj.time) > 1000.0 else traj.time
-    if time_ns.size != traj.n_frames or np.allclose(time_ns, 0):
-        time_ns = np.arange(traj.n_frames, dtype=float)
+    time_ns, tlabel = time_axis(traj)
 
     pd.DataFrame(
         {"time_ns": time_ns,
          **{"PC{}".format(i + 1): proj[:, i] for i in range(min(10, proj.shape[1]))}}
     ).to_csv("pca_projections.csv", index=False)
-    pd.DataFrame({"component": np.arange(1, 21),
-                  "eigenvalue_nm2": vals[:20],
-                  "explained_percent": explained[:20],
-                  "cumulative_percent": np.cumsum(explained)[:20]}).to_csv(
+    # a short peptide has fewer than 20 modes, and a fixed arange would not line up
+    n_eig = int(min(20, vals.size))
+    pd.DataFrame({"component": np.arange(1, n_eig + 1),
+                  "eigenvalue_nm2": vals[:n_eig],
+                  "explained_percent": explained[:n_eig],
+                  "cumulative_percent": np.cumsum(explained)[:n_eig]}).to_csv(
         "pca_eigenvalues.csv", index=False)
 
     # ------------------------------------------------------------- figure
@@ -104,13 +132,13 @@ def main():
 
     sc = ax_p.scatter(proj[:, 0], proj[:, 1], c=time_ns, cmap=mdviz.CMAP_SEQ, s=7)
     cb = fig.colorbar(sc, ax=ax_p)
-    cb.set_label("Time (ns)")
+    cb.set_label(tlabel)
     ax_p.set(xlabel="PC1 (nm)", ylabel="PC2 (nm)", title="Conformational spread")
 
     for i in range(min(2, proj.shape[1])):
         ax_t.plot(time_ns, proj[:, i], color=mdviz.SERIES[i], linewidth=1.5,
                   label="PC{}".format(i + 1))
-    ax_t.set(xlabel="Time (ns)", ylabel="Projection (nm)", title="Along the first two")
+    ax_t.set(xlabel=tlabel, ylabel="Projection (nm)", title="Along the first two")
     ax_t.legend(ncol=2)
 
     mdviz.title(fig, "Essential dynamics")

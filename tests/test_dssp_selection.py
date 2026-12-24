@@ -76,3 +76,73 @@ class PeptideAtoms(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CalciumIons(unittest.TestCase):
+    """A calcium ion is also called CA, and .gro files carry no element to tell them apart."""
+
+    def topology_with_calcium(self):
+        top = topology(["ALA", "GLY", "SER"])
+        chain = top.add_chain()
+        res = top.add_residue("CA", chain)              # the ion, named exactly like the atom
+        top.add_atom("CA", md.element.get_by_symbol("C"), res)
+        return top
+
+    def test_dssp_does_not_treat_an_ion_as_a_residue(self):
+        atoms, _ = dssp.peptide_atoms(self.topology_with_calcium())
+        self.assertEqual(atoms.size, 12, "a calcium ion was counted as part of the chain")
+
+    def test_pca_and_clustering_skip_the_ion(self):
+        import clustering
+        import pca
+        top = self.topology_with_calcium()
+        self.assertEqual(pca.backbone_ca(top).size, 3)
+        self.assertEqual(clustering.backbone_ca(top).size, 3)
+
+    def test_a_bare_ca_atom_alone_selects_nothing(self):
+        import pca
+        top = md.Topology()
+        res = top.add_residue("CA", top.add_chain())
+        top.add_atom("CA", md.element.get_by_symbol("C"), res)
+        self.assertEqual(pca.backbone_ca(top).size, 0)
+
+
+class TimeAxis(unittest.TestCase):
+    """mdtraj reports picoseconds; the label has to match what the numbers are."""
+
+    def traj(self, times):
+        top = topology(["ALA", "GLY"])
+        xyz = np.zeros((len(times), top.n_atoms, 3), dtype=np.float32)
+        return md.Trajectory(xyz, top, time=np.asarray(times, dtype=float))
+
+    def test_a_short_run_is_still_converted(self):
+        import pca
+        # 500 ps is half a nanosecond: the old "only divide if it looks big" rule
+        # labelled this 0-500 ns, a thousand-fold error
+        vals, label = pca.time_axis(self.traj([0.0, 250.0, 500.0]))
+        self.assertEqual(label, "Time (ns)")
+        self.assertAlmostEqual(float(vals[-1]), 0.5)
+
+    def test_a_long_run_converts_the_same_way(self):
+        import pca
+        vals, label = pca.time_axis(self.traj([0.0, 5000.0, 10000.0]))
+        self.assertEqual(label, "Time (ns)")
+        self.assertAlmostEqual(float(vals[-1]), 10.0)
+
+    def test_no_clock_falls_back_to_frame_numbers(self):
+        import pca
+        vals, label = pca.time_axis(self.traj([0.0, 0.0, 0.0]))
+        self.assertEqual(label, "Frame", "frames were labelled as a time they do not carry")
+        self.assertEqual(list(vals), [0.0, 1.0, 2.0])
+
+    def test_all_three_engines_agree(self):
+        import clustering
+        import dssp as D
+        import pca
+        t = self.traj([0.0, 500.0])
+        # tuples of arrays cannot be compared with ==, so check the two halves apart
+        for other in (D, clustering):
+            vals, label = other.time_axis(t)
+            ref_vals, ref_label = pca.time_axis(t)
+            self.assertEqual(label, ref_label)
+            self.assertEqual(list(vals), list(ref_vals))

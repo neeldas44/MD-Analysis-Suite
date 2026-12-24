@@ -187,6 +187,7 @@ class AnalysisWidget(QWidget):
         self.ui_scale = 100
         self._base_pt = self.font().pointSizeF() or 9.0
         self.mmpbsa_cfg = {}
+        self.classic_launcher = None     # a host that can open the Tk window sets this
         self.runtime_dir = SUITE.tempfile.mkdtemp(prefix="md_suite_engines_qt_")
         SUITE.materialize_engines(self.runtime_dir)
         self._build()
@@ -581,9 +582,24 @@ class AnalysisWidget(QWidget):
             self.log("[EDIT] Saved your version of {}.\n".format(script))
 
     def setup_engine(self):
+        # Set by a host that can open the classic window (the standalone Qt app can; an
+        # embedding program cannot, because sys.executable is then the host's own binary).
+        if self.classic_launcher is not None:
+            if QMessageBox.question(
+                    self, "Setup MM-PBSA Engine",
+                    "Engine setup and the MM-PBSA parameter editor are in the classic "
+                    "window, which has not been rebuilt in this interface yet.\n\n"
+                    "Open it now? This app stays open.") != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                self.classic_launcher()
+            except Exception as exc:
+                QMessageBox.warning(self, "Setup MM-PBSA Engine",
+                                    "Could not open the classic window:\n{}".format(exc))
+            return
         QMessageBox.information(
             self, "Setup MM-PBSA Engine",
-            "The MM-PBSA engine is installed from the Tk front end's "
+            "The MM-PBSA engine is installed from the classic front end's "
             "'Setup MM-PBSA Engine' for now.\n\nIt creates a micromamba environment with "
             "gmx_MMPBSA and AmberTools, which can take a while and needs the network.")
 

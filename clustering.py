@@ -32,6 +32,36 @@ CUTOFF_NM = float(os.environ.get("MD_CLUSTER_CUTOFF", "0.2"))   # gromos-like de
 MAX_WRITE = 5
 
 
+def backbone_ca(topology):
+    """C-alpha atoms of residues that also carry N and C.
+
+    "name CA" on its own also matches a calcium ion, which .gro files write as CA with no
+    element field to tell it apart. One diffusing ion joining the superposition can
+    dominate PC1 or smear the RMSD matrix, and nothing in the output would say so.
+    Requiring the rest of the backbone is what distinguishes a residue from an ion.
+    """
+    out = []
+    for res in topology.residues:
+        names = {a.name: a.index for a in res.atoms}
+        if "CA" in names and "N" in names and "C" in names:
+            out.append(names["CA"])
+    return np.array(out, dtype=int)
+
+
+def time_axis(traj, times=None):
+    """Frame times in ns, and the label to use, or frame numbers when there is no clock.
+
+    mdtraj reports time in ps, always. Dividing only when the numbers look large
+    mislabels any run of a nanosecond or less, where the picosecond values are already
+    small: a 500 ps run came out as 0-500 marked "ns".
+    """
+    t = np.asarray(traj.time if times is None else times, dtype=float)
+    n = t.size
+    if n == 0 or not np.any(np.isfinite(t)) or np.allclose(t, 0):
+        return np.arange(n, dtype=float), "Frame"
+    return t / 1000.0, "Time (ns)"
+
+
 def pick_files():
     for cand in ("protein_clean.pdb", "protein_clean.gro", "md.gro"):
         if os.path.exists(cand):
@@ -48,11 +78,9 @@ def main():
 
     print("Loading '{}' with '{}'...".format(traj_file, top_file))
     full = md.load(traj_file, top=top_file)
-    sel = full.topology.select("name CA") 
+    sel = backbone_ca(full.topology)
     if sel.size < 3:
-        sel = full.topology.select("protein and backbone")
-    if sel.size < 3:
-        print("Error: fewer than three C-alpha/backbone atoms; nothing to cluster.")
+        print("Error: fewer than three complete residues (N, CA, C); nothing to cluster.")
         sys.exit(1)
 
     stride = int(np.ceil(full.n_frames / float(MAX_FRAMES))) or 1
@@ -105,9 +133,8 @@ def main():
         written.append(name)
 
     # ------------------------------------------------------------- figure
-    time_ns = full.time[frame_ids] / 1000.0 if np.nanmax(full.time) > 1000.0 else \
-        full.time[frame_ids]
-    if time_ns.size != n or np.allclose(time_ns, 0):
+    time_ns, tlabel = time_axis(full, full.time[frame_ids])
+    if tlabel == "Frame":
         time_ns = frame_ids.astype(float)
 
     fig = plt.figure(figsize=(11, 4.6))
@@ -125,7 +152,7 @@ def main():
     rank_of = {lab: i + 1 for i, lab in enumerate(labels)}
     ax_t.plot(time_ns, [rank_of[m] for m in members], ".", color=mdviz.SERIES[0],
               markersize=3)
-    ax_t.set(xlabel="Time (ns)", ylabel="Cluster", title="When each was visited")
+    ax_t.set(xlabel=tlabel, ylabel="Cluster", title="When each was visited")
     ax_t.yaxis.set_major_locator(MaxNLocator(integer=True))
     ax_t.invert_yaxis()
 
@@ -136,7 +163,7 @@ def main():
                              float(time_ns[0]), float(time_ns[-1])])
     cb = fig.colorbar(im, ax=ax_m)
     cb.set_label("RMSD (nm)")
-    ax_m.set(xlabel="Time (ns)", ylabel="Time (ns)", title="Pairwise RMSD")
+    ax_m.set(xlabel=tlabel, ylabel=tlabel, title="Pairwise RMSD")
     ax_m.grid(False)
 
     mdviz.title(fig, "Conformational clusters")

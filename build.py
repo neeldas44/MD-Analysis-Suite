@@ -7,8 +7,9 @@ Usage (run from the repo folder; no PowerShell quoting needed):
     python build.py check    # report whether embedded engines match the files on disk
     python build.py exe      # pack -> PyInstaller -> reset   (local build)
 
-The list of engines is read from PIPELINE_STEPS and SUPPORT_FILES in the GUI
-file itself, so registering a new step there is all that is needed.
+The list of engines is read from PIPELINE_STEPS and SUPPORT_FILES in
+md_analysis_suite_win.py, so registering a new step there is all that is needed.
+That stays true now the Qt front end is what gets built: it imports the same module.
 
 Replaces the old regex one-liner, which never matched after the first pack and
 silently left stale modules inside every .exe.
@@ -21,8 +22,33 @@ import sys
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Two different files, on purpose: the Qt app is what ships, but the engine list and the
+# blobs still live in md_analysis_suite_win.py, which the Qt side imports as its single
+# source of truth. Packing writes there; PyInstaller starts from the Qt entry point.
 GUI = os.path.join(HERE, "md_analysis_suite_win.py")
+ENTRY = "md_analysis_suite_qt.py"
 VAR = "EMBEDDED_ENGINES"
+
+# Engines are materialized to a temp folder and run through runpy at runtime, so
+# PyInstaller's static analysis never sees a single one of their imports. Anything an
+# engine imports has to be named here or it is simply absent from the frozen app, and the
+# failure only shows when a user ticks that step. Derived from the engine sources; keep in
+# step when an engine gains a dependency.
+ENGINE_IMPORTS = [
+    "docx",
+    "matplotlib.backends.backend_agg",
+    "matplotlib.backends.backend_pdf",
+    "pandas",
+    "scipy.ndimage",              # fel.py and mdviz.py smoothing
+    "scipy.cluster.hierarchy",    # clustering.py linkage
+    "scipy.spatial.distance",     # clustering.py squareform
+]
+# MDAnalysis is deliberately absent: membrane_analysis.py and chap_pore.py re-execute
+# themselves inside their own micromamba environment rather than importing it here.
+
+# Imported inside a function by plot_editor, and a matplotlib backend besides, which is the
+# combination PyInstaller is most likely to miss.
+QT_IMPORTS = ["matplotlib.backends.backend_qtagg"]
 
 
 def _read_gui():
@@ -122,14 +148,15 @@ def build_exe():
     pack()
     sep = ";" if os.name == "nt" else ":"
     icon_args = ["--icon=app_logo.ico", "--add-data", f"app_logo.ico{sep}."] if os.name == "nt" else ["--add-data", f"app_logo.png{sep}."]
+    hidden = ["--hidden-import=" + m for m in ENGINE_IMPORTS + QT_IMPORTS]
     cmd = [
         sys.executable, "-m", "PyInstaller", "--onefile", "--windowed", "--noconfirm",
+        # the name is a contract: a calling program finds this app by an
+        # "MD_Analysis_Suite" prefix, and the release assets are named from it
         "--name", "MD_Analysis_Suite", *icon_args,
-        "--hidden-import=docx",
-        "--hidden-import=matplotlib.backends.backend_agg",
-        "--hidden-import=matplotlib.backends.backend_pdf",
+        *hidden,
         "--collect-all=mdtraj",
-        "md_analysis_suite_win.py",
+        ENTRY,
     ]
     try:
         rc = subprocess.call(cmd, cwd=HERE)

@@ -110,30 +110,45 @@ python md_analysis_suite_win.py
 
 From source, the GUI runs the `.py` modules next to it, so edits take effect at once.
 
-#### Qt front end (experimental)
+#### Qt front end
 
-A second front end built on PySide6 is in the repository alongside the Tk one:
+The Qt front end is what the released executable now contains:
 
 ```bash
 python -m pip install PySide6
 python md_analysis_suite_qt.py [RUN_FOLDER]
 ```
 
-It runs the same engines through the same contract and reads the module list from the Tk
-app, so the two cannot disagree about which analyses exist. It is a `QWidget`
-(`analysis_widget.AnalysisWidget`) with a thin window around it, so another Qt program can
-embed the analysis view instead of launching a separate window.
+It runs the same engines through the same contract and reads the module list from
+`md_analysis_suite_win.py`, so the two front ends cannot disagree about which analyses
+exist. It is a `QWidget` (`analysis_widget.AnalysisWidget`) with a thin window around it,
+so another Qt program can embed the analysis view instead of launching a separate window,
+and it is the only front end that can restyle a finished figure.
 
-**The shipped executable is still the Tk app.** The Qt one is not built by `build.py` yet,
-and the MM-PBSA parameter editor is still only in the Tk front end. Use it if you want the
-newer interface or want to embed the view; use the Tk app for a complete MM-PBSA run.
+MM-PBSA engine setup and its parameter editor have not been rebuilt in Qt. Rather than
+drop them from the release, "Setup MM-PBSA Engine" offers to open the classic Tk window,
+which the executable also contains:
+
+```bash
+python md_analysis_suite_qt.py --classic     # or: MD_Analysis_Suite.exe --classic
+python md_analysis_suite_win.py              # the same window, from source
+```
+
+It opens as a separate process, so the Qt window stays usable. Embedded in another
+program the offer is not made, because relaunching would start the host, not this app.
 
 ### Build the standalone app yourself
 
 ```bash
-python build.py exe      # packs the modules into the GUI, runs PyInstaller, then restores the source
+python build.py exe      # packs the modules in, runs PyInstaller on the Qt app, then restores the source
 ```
 The result is in `dist/`. `python build.py check` verifies that every module is present.
+
+The engines are unpacked to a temporary folder and run through `runpy`, so PyInstaller
+cannot see what they import. Everything they need is listed in `ENGINE_IMPORTS` in
+`build.py`; an engine that gains a dependency needs it added there, or the frozen app will
+fail only when someone ticks that step. The release workflow calls `build.py` rather than
+repeating the PyInstaller command, so there is one place to change.
 Pushing a `v*` tag makes GitHub Actions build the Windows, Linux and macOS binaries and attach
 them to a release.
 
