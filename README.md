@@ -417,6 +417,39 @@ one colour scale across the panels; the per-folder step plots one system at a ti
 
 ## Changelog
 
+### v1.0.6
+- **New:** Qt front end, and it is what the released binary now contains. Built as a `QWidget`,
+  so another Qt program can embed the analysis view instead of launching a window. The step list
+  and folder discovery are read from `md_analysis_suite_win.py`, so registering a step is
+  unchanged and the two front ends cannot drift.
+- **New:** Secondary structure over time (DSSP, Kabsch–Sander via mdtraj), essential dynamics
+  (PCA of the C<sub>α</sub> covariance matrix) and conformational clustering with a real frame —
+  the medoid — written out as the representative structure. All three read the trajectory through
+  mdtraj and scipy, so they need no GROMACS install.
+- **New:** Restyling a finished figure — colours, colormap, fonts and text — without re-running
+  the analysis. The figure object is pickled at `savefig` time under your own data directory,
+  never in the run folder, because unpickling a shared one would run code.
+- **New:** A run folder can be passed on the command line, and View Plots shows a run's figures
+  as thumbnails.
+- **New:** `--classic` and a button to open the Tk window as a separate process, since MM-PBSA
+  engine setup and its parameter editor have not been rebuilt in Qt.
+- **New:** `--selftest` runs the engines headlessly and writes the outcome to a file; a windowed
+  binary has no console, so starting the window proves only that Qt starts.
+- **Fixed:** mdtraj's protein selector matches a whitelist of residue names, so constant-pH
+  topologies — ASPT, GLUT, HSPT, LYST, ARGT — were not protein to it. On one run that dropped 44
+  of 185 residues and broke the backbone into fragments: helix came out 12.7% against 25.0 and
+  sheet 10.6% against 25.5. A residue is taken to be chain if it has a C<sub>α</sub>, and
+  unfamiliar names are reported rather than passed over.
+- **Fixed:** `name CA` also selects a calcium ion, which `.gro` files write as CA with no element
+  to tell it apart. One diffusing ion could dominate PC1 or smear the RMSD matrix. A residue now
+  has to carry N, CA and C.
+- **Fixed:** times were divided by 1000 only when they looked large, so a run of a nanosecond or
+  less was labelled and written to CSV as a thousand times its real length.
+- **Fixed:** the eigenvalue table assumed twenty modes and raised on any peptide with fewer.
+- **Fixed:** the release workflow repeated the PyInstaller command instead of calling `build.py`,
+  which is how the two drifted apart. `scipy.ndimage`, `scipy.cluster.hierarchy`, PySide6 and
+  scipy were all missing from the frozen build or `requirements.txt`, so a tag would have failed.
+
 ### v1.0.5
 - **New:** Free-Energy Landscape step — G = −kT ln(P/P<sub>max</sub>) over RMSD and R<sub>g</sub>,
   with `MD_FEL_TEMPERATURE` for kJ/mol.
