@@ -31,6 +31,9 @@ and runs the whole pipeline in batch. No scripting needed.
 | 6b | Membrane properties: area per lipid, thickness, chain order, protein depth | `plot_membrane_properties.png/.pdf`, `membrane_summary.txt`, CSVs |
 | 6c | Channel pore profile with **CHAP**: radius, hydrophobicity, water density | `plot_pore_profile.png/.pdf`, `pore_summary.txt`, `pore_lining_residues.csv` |
 | 6d | Free-energy landscape: G = −kT ln(P/P<sub>max</sub>) over RMSD and R<sub>g</sub> | `plot_fel.png/.pdf`, `fel_summary.txt` |
+| 6e | Secondary structure over time (DSSP, Kabsch–Sander via mdtraj) | `plot_dssp.png/.pdf`, `dssp_per_residue.csv`, `dssp_timeline.csv`, `dssp_summary.txt` |
+| 6f | Essential dynamics: PCA of the C<sub>α</sub> covariance matrix | `plot_pca.png/.pdf`, `pca_projections.csv`, `pca_eigenvalues.csv`, `pca_summary.txt` |
+| 6g | Conformational clustering with representative structures | `plot_clusters.png/.pdf`, `cluster_summary.csv`, `cluster_N_representative.pdb` |
 | 7 | **gmx_MMPBSA** (MM-GBSA + MM-PBSA, per-residue decomposition) | `*_FINAL_RESULTS_MMPBSA.dat`, `*_ENERGIES.csv`, `*_DECOMP_MMPBSA.dat` |
 | 8 | MM per-residue decomposition plot | energetic hotspot plots |
 | 9–10 | Thermodynamic report | `.md`, `.tex`, `.docx` |
@@ -248,6 +251,37 @@ over time, and a table of pore-lining residues. CHAP's own `chap/chap_out.obj` o
 CHAP: [Klesse, Rao, Sansom & Tucker, *J Mol Biol* **431**:3353 (2019)](https://doi.org/10.1016/j.jmb.2019.06.003).
 
 ---
+
+## Structure, motion and shape
+
+Three analyses that read the trajectory directly rather than GROMACS `.xvg` output, so they
+need Stage 0's `md_noPBC.xtc` and `protein_clean.pdb/.gro` but no GROMACS install.
+
+**Secondary structure (DSSP).** Answers what RMSD cannot: a protein can hold a steady RMSD
+while a helix quietly unwinds. The assignment is mdtraj's Kabsch–Sander implementation, so
+no external `dssp` binary is needed. Compare *structured start* and *structured end* in
+`dssp_summary.txt` to see whether structure was lost over the run.
+
+Residues are taken to be chain if they have a C<sub>α</sub>, not if their name is on a list.
+This matters for constant-pH topologies, where titratable residues are renamed (`ASPT`,
+`GLUT`, `HSPT`, `LYST`, `ARGT`): the name-based selector drops them, which breaks the
+backbone into fragments and badly understates helix and sheet. Any such names are reported
+in the summary.
+
+**Essential dynamics (PCA).** The trajectory is superposed on its own average, the
+covariance matrix of the C<sub>α</sub> coordinates is diagonalised, and the frames are
+projected onto the leading eigenvectors — the construction `gmx covar` and `gmx anaeig`
+use, with numpy doing the eigendecomposition. A high PC1 share means one collective motion
+dominates. `pca_projections.csv` can serve as the axes of a free-energy landscape, which is
+a more usual pair than RMSD and R<sub>g</sub>.
+
+**Conformational clustering.** Groups frames by pairwise C<sub>α</sub> RMSD (mdtraj) with
+average linkage (scipy), and writes each cluster's representative as a PDB. The
+representative is the medoid — the member with the lowest mean RMSD to the rest — so it is
+a real frame, never an average of several. Set `MD_CLUSTER_CUTOFF` (nm, default `0.2`) to
+group more or less loosely; many tiny clusters mean the run never settled. Long
+trajectories are strided to keep the distance matrix in memory, and the summary says by how
+much.
 
 ## Choosing the receptor and ligand for MM-PBSA
 
