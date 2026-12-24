@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget)
 
 import engine_runner as ER
+import fig_cache
 
 # the Tk module is the single source of truth for the steps and the file discovery; importing
 # it only defines things, it does not build a window
@@ -93,6 +94,7 @@ class PlotGallery(QDialog):
     def __init__(self, paths, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Plots ({})".format(len(paths)))
+        self._thumbs = {}
         self.resize(1100, 760)
         outer = QVBoxLayout(self)
         area = QScrollArea()
@@ -109,11 +111,25 @@ class PlotGallery(QDialog):
                                      Qt.SmoothTransformation))
             lbl.setCursor(Qt.PointingHandCursor)
             lbl.mousePressEvent = (lambda e, path=p: self._full(path))
+            self._thumbs[p] = lbl
             cap = QLabel(os.path.basename(p))
             cap.setWordWrap(True)
             cap.setMaximumWidth(self.THUMB)
             cell.addWidget(lbl)
             cell.addWidget(cap)
+            # only a figure captured while its engine ran can be restyled; one drawn in
+            # another process (the membrane and pore modules) never passed through here
+            if fig_cache.editable(p):
+                edit = QPushButton("Edit colours && fonts")
+                edit.clicked.connect(lambda _=False, path=p: self._edit(path))
+                cell.addWidget(edit)
+            else:
+                why = QLabel("not editable")
+                why.setToolTip("No live figure was captured for this image. Re-run the "
+                               "module to make it editable; modules that draw inside "
+                               "their own environment cannot be captured.")
+                why.setStyleSheet("color:#777")
+                cell.addWidget(why)
             box = QWidget()
             box.setLayout(cell)
             grid.addWidget(box, i // 4, i % 4, Qt.AlignTop)
@@ -125,6 +141,22 @@ class PlotGallery(QDialog):
         row.addStretch()
         row.addWidget(close)
         outer.addLayout(row)
+
+    def _edit(self, path):
+        from plot_editor import PlotEditor
+        ed = PlotEditor(path, self)
+        if ed.exec() == QDialog.Accepted:
+            self.refresh(path)
+
+    def refresh(self, path):
+        """Redraw one thumbnail after its figure was restyled."""
+        lbl = self._thumbs.get(path)
+        if lbl is None:
+            return
+        pix = QPixmap(path)
+        if not pix.isNull():
+            lbl.setPixmap(pix.scaled(self.THUMB, self.THUMB, Qt.KeepAspectRatio,
+                                     Qt.SmoothTransformation))
 
     def _full(self, path):
         d = QDialog(self)

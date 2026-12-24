@@ -117,7 +117,11 @@ def run_script(script, folder, runtime_dir, cb, plot_style="Modern", fig_font_mu
 
         builtins.input = hooked_input
         _reset_matplotlib(runtime_dir, plot_style, fig_font_mult, cb.log)
-        runpy.run_path(path, run_name="__main__")
+        # keep the live figure behind each PNG so it can be restyled afterwards; a written
+        # PNG is pixels and cannot be
+        import fig_cache
+        with fig_cache.capture():
+            runpy.run_path(path, run_name="__main__")
     except SystemExit as se:
         if se.code not in (0, None):
             cb.log("[ERROR] {} exited with code {}\n".format(script, se.code))
