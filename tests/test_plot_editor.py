@@ -123,3 +123,24 @@ class Colours(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class SeriesOrder(unittest.TestCase):
+    def tearDown(self):
+        plt.close("all")
+
+    def test_the_prominent_line_is_listed_first_not_the_halo(self):
+        # the house style draws a pale wide halo first, then the curve on top
+        fig, ax = plt.subplots()
+        halo, = ax.plot([0, 1], [0, 1], linewidth=0.6, color="#cce")
+        curve, = ax.plot([0, 1], [0, 1], linewidth=2.0, color="#257de0")
+        names = PE.series_of(ax)
+        self.assertIs(names[0][1], curve, "the halo was offered as Line 1")
+        self.assertEqual(names[0][0], "Line 1")
+
+    def test_named_series_keep_their_own_order(self):
+        fig, ax = plt.subplots()
+        ax.plot([0, 1], [0, 1], label="Backbone", linewidth=0.5)
+        ax.plot([0, 1], [1, 0], label="Ligand", linewidth=3.0)
+        self.assertEqual([n for n, _ in PE.series_of(ax)], ["Backbone", "Ligand"])

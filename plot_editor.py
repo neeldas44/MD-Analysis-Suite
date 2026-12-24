@@ -29,14 +29,37 @@ def series_of(ax):
     collection too but is coloured by a colormap, so it is handled separately.
     """
     out = []
-    for i, ln in enumerate(ax.get_lines()):
-        label = ln.get_label()
-        if label.startswith("_"):
-            label = "Line {}".format(i + 1)
-        out.append((label, ln))
+    named, plain = [], []
+    for ln in ax.get_lines():
+        (plain if ln.get_label().startswith("_") else named).append(ln)
+    out += [(ln.get_label(), ln) for ln in named]
+    # the house style draws a pale wide halo under each curve, so in draw order the first
+    # unnamed line is the halo and recolouring "Line 1" would look like nothing happened;
+    # number them by how prominent they are instead
+    plain.sort(key=lambda l: l.get_linewidth(), reverse=True)
+    out += [("Line {}".format(i + 1), ln) for i, ln in enumerate(plain)]
     for i, patch in enumerate(getattr(ax, "patches", [])[:40]):
         out.append(("Bar {}".format(i + 1), patch))
     return out
+
+
+def data_axes(fig):
+    """The panels, without the colorbar.
+
+    A colorbar is an Axes like any other, so offering its title and labels as editable
+    would just confuse; its tick font still follows the figure-wide font setting.
+    """
+    return [a for a in fig.axes if a.get_label() != "<colorbar>"] or list(fig.axes)
+
+
+def figure_titles(fig):
+    """The heading above the panels.
+
+    The house style draws it with fig.text rather than suptitle, so it is neither a
+    suptitle nor any Axes' title, and looking only at the Axes missed the one piece of
+    text people most want to change.
+    """
+    return [t for t in fig.texts if t.get_text().strip()]
 
 
 def title_artist(ax):
@@ -145,33 +168,42 @@ class PlotEditor(QDialog):
 
     # ------------------------------------------------------------------ build
     def _build_controls(self):
-        ax = self.fig.axes[0] if self.fig.axes else None
-        if ax is None:
+        axes = data_axes(self.fig)
+        if not axes:
             self.form.addWidget(QLabel("This figure has no axes to edit."))
             return
+        multi = len(axes) > 1
 
         colours = QGroupBox("Series colours")
         cv = QVBoxLayout(colours)
-        self._series = series_of(ax)
-        if not self._series:
-            cv.addWidget(QLabel("No line or bar series in this figure."))
-        for label, artist in self._series:
-            row = QHBoxLayout()
-            name = QLabel(label)
-            name.setWordWrap(True)
-            swatch = QPushButton()
-            swatch.setFixedWidth(64)
-            self._paint(swatch, artist_color(artist))
-            swatch.clicked.connect(
-                lambda _=False, a=artist, b=swatch: self._pick_colour(a, b))
-            row.addWidget(name, 1)
-            row.addWidget(swatch)
-            cv.addLayout(row)
+        any_series = False
+        for n, ax in enumerate(axes, 1):
+            items = series_of(ax)
+            if not items:
+                continue
+            any_series = True
+            if multi:
+                head = QLabel("<b>Panel {}</b>".format(n))
+                cv.addWidget(head)
+            for label, artist in items:
+                row = QHBoxLayout()
+                name = QLabel(label)
+                name.setWordWrap(True)
+                swatch = QPushButton()
+                swatch.setFixedWidth(64)
+                self._paint(swatch, artist_color(artist))
+                swatch.clicked.connect(
+                    lambda _=False, a=artist, b=swatch, x=ax: self._pick_colour(a, b, x))
+                row.addWidget(name, 1)
+                row.addWidget(swatch)
+                cv.addLayout(row)
+        if not any_series:
+            cv.addWidget(QLabel("No line or bar series; this figure is coloured by a scale."))
         self.form.addWidget(colours)
 
         self._mappables = mappables_of(self.fig)
         if self._mappables:
-            box = QGroupBox("Colormap")
+            box = QGroupBox("Colour scale")
             bv = QFormLayout(box)
             self.cmap_box = QComboBox()
             self.cmap_box.addItems(COLORMAPS)
@@ -180,20 +212,23 @@ class PlotEditor(QDialog):
                 self.cmap_box.insertItem(0, current)
             self.cmap_box.setCurrentText(current)
             self.cmap_box.currentTextChanged.connect(self._set_cmap)
-            bv.addRow("Scale", self.cmap_box)
+            bv.addRow("Colormap", self.cmap_box)
             self.form.addWidget(box)
 
+        first = axes[0]
         fonts = QGroupBox("Font sizes")
         fv = QFormLayout(fonts)
         self.font_spins = {}
-        self._title_loc, self._title_art = title_artist(ax)
-        start = {"title": self._title_art.get_fontsize(),
-                 "labels": ax.xaxis.label.get_fontsize(),
-                 "ticks": (ax.get_xticklabels() or [ax.title])[0].get_fontsize(),
-                 "legend": (ax.get_legend().get_texts()[0].get_fontsize()
-                            if ax.get_legend() and ax.get_legend().get_texts()
-                            else ax.xaxis.label.get_fontsize())}
-        for label, key in FONT_KEYS:
+        heads = figure_titles(self.fig)
+        start = {"figtitle": heads[0].get_fontsize() if heads else 16.0,
+                 "title": title_artist(first)[1].get_fontsize(),
+                 "labels": first.xaxis.label.get_fontsize(),
+                 "ticks": (first.get_xticklabels() or [first.title])[0].get_fontsize(),
+                 "legend": (first.get_legend().get_texts()[0].get_fontsize()
+                            if first.get_legend() and first.get_legend().get_texts()
+                            else first.xaxis.label.get_fontsize())}
+        rows = ((("Figure heading", "figtitle"),) if heads else ()) + FONT_KEYS
+        for label, key in rows:
             sp = QDoubleSpinBox()
             sp.setRange(4.0, 48.0)
             sp.setSingleStep(1.0)
@@ -205,29 +240,41 @@ class PlotEditor(QDialog):
 
         text = QGroupBox("Text")
         tv = QFormLayout(text)
-        self.title_edit = QLineEdit(self._title_art.get_text())
-        self.title_edit.textChanged.connect(
-            lambda t: (ax.set_title(t, loc=self._title_loc), self._draw()))
-        self.xlabel_edit = QLineEdit(ax.get_xlabel())
-        self.xlabel_edit.textChanged.connect(lambda t: (ax.set_xlabel(t), self._draw()))
-        self.ylabel_edit = QLineEdit(ax.get_ylabel())
-        self.ylabel_edit.textChanged.connect(lambda t: (ax.set_ylabel(t), self._draw()))
-        tv.addRow("Title", self.title_edit)
-        tv.addRow("X label", self.xlabel_edit)
-        tv.addRow("Y label", self.ylabel_edit)
+        for i, t in enumerate(heads):
+            e = QLineEdit(t.get_text())
+            e.textChanged.connect(lambda v, tt=t: (tt.set_text(v), self._draw()))
+            tv.addRow("Heading" if len(heads) == 1 else "Heading {}".format(i + 1), e)
+        self._title_slots = {}
+        for n, ax in enumerate(axes, 1):
+            loc, art = title_artist(ax)
+            self._title_slots[ax] = loc
+            pre = "Panel {} ".format(n) if multi else ""
+            te = QLineEdit(art.get_text())
+            te.textChanged.connect(
+                lambda v, a=ax, l=loc: (a.set_title(v, loc=l), self._draw()))
+            xe = QLineEdit(ax.get_xlabel())
+            xe.textChanged.connect(lambda v, a=ax: (a.set_xlabel(v), self._draw()))
+            ye = QLineEdit(ax.get_ylabel())
+            ye.textChanged.connect(lambda v, a=ax: (a.set_ylabel(v), self._draw()))
+            tv.addRow(pre + "title", te)
+            tv.addRow(pre + "x label", xe)
+            tv.addRow(pre + "y label", ye)
         self.form.addWidget(text)
 
-        if ax.get_legend() is not None:
+        legs = [(n, ax) for n, ax in enumerate(axes, 1) if ax.get_legend() is not None]
+        if legs:
             leg = QGroupBox("Legend text")
             lv = QFormLayout(leg)
-            for i, t in enumerate(ax.get_legend().get_texts()):
-                e = QLineEdit(t.get_text())
-                e.textChanged.connect(lambda s, tt=t: (tt.set_text(s), self._draw()))
-                lv.addRow("Entry {}".format(i + 1), e)
+            for n, ax in legs:
+                pre = "Panel {} ".format(n) if multi else ""
+                for i, t in enumerate(ax.get_legend().get_texts()):
+                    e = QLineEdit(t.get_text())
+                    e.textChanged.connect(lambda v, tt=t: (tt.set_text(v), self._draw()))
+                    lv.addRow("{}entry {}".format(pre, i + 1), e)
             self.form.addWidget(leg)
 
         row = QHBoxLayout()
-        for label, slot in (("Revert", self._revert), ("Close", self.reject),
+        for label, slot in (("Close without saving", self.reject),
                             ("Save to the run folder", self._save)):
             b = QPushButton(label)
             b.clicked.connect(slot)
@@ -235,8 +282,8 @@ class PlotEditor(QDialog):
         holder = QWidget()
         holder.setLayout(row)
         self.form.addWidget(holder)
-        note = QLabel("Saving rewrites the PNG and the PDF beside it. Only the styling "
-                      "changes; the numbers behind the figure are untouched.")
+        note = QLabel("Nothing is written until you save. Saving rewrites the PNG and the "
+                      "PDF beside it; only the styling changes, never the numbers.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#888")
         self.form.addWidget(note)
@@ -249,13 +296,13 @@ class PlotEditor(QDialog):
     def _draw(self):
         self.canvas.draw_idle()
 
-    def _pick_colour(self, artist, swatch):
+    def _pick_colour(self, artist, swatch, ax=None):
         c = QColorDialog.getColor(QColor(artist_color(artist)), self, "Series colour")
         if not c.isValid():
             return
         set_artist_color(artist, c.name())
-        for ax in self.fig.axes:
-            sync_legend(ax)
+        for a in ([ax] if ax is not None else data_axes(self.fig)):
+            sync_legend(a)
         self._paint(swatch, c.name())
         self._draw()
 
@@ -268,7 +315,12 @@ class PlotEditor(QDialog):
         self._draw()
 
     def _set_font(self, key, size):
-        for ax in self.fig.axes:
+        if key == "figtitle":
+            for t in figure_titles(self.fig):
+                t.set_fontsize(size)
+            self._draw()
+            return
+        for ax in data_axes(self.fig):
             if key == "title":
                 title_artist(ax)[1].set_fontsize(size)
             elif key == "labels":
@@ -281,14 +333,6 @@ class PlotEditor(QDialog):
                 for t in ax.get_legend().get_texts():
                     t.set_fontsize(size)
         self._draw()
-
-    def _revert(self):
-        fresh = fig_cache.load(self.image_path)
-        if fresh is None:
-            return
-        QMessageBox.information(self, "Reverted",
-                                "Reopen the editor to start again from the saved figure.")
-        self.reject()
 
     def _save(self):
         try:

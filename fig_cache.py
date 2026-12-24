@@ -41,13 +41,23 @@ def path_for(image_path):
     return os.path.join(cache_dir(), key_for(image_path))
 
 
-def save(fig, image_path):
-    """Pickle `fig` for `image_path`. False if it cannot be pickled."""
+# savefig options worth carrying over; anything else is left to matplotlib's defaults
+KEEP_KW = ("dpi", "bbox_inches", "facecolor", "edgecolor", "transparent", "pad_inches")
+
+
+def save(fig, image_path, kw=None):
+    """Pickle `fig`, and how it was written, for `image_path`.
+
+    The options matter as much as the figure: the engines save with bbox_inches="tight",
+    and the house style draws the heading above the axes, so writing the figure again
+    without that option crops the heading off.
+    """
     try:
         os.makedirs(cache_dir(), exist_ok=True)
         tmp = path_for(image_path) + ".part"
+        keep = {k: v for k, v in (kw or {}).items() if k in KEEP_KW}
         with open(tmp, "wb") as fh:
-            pickle.dump(fig, fh, protocol=4)
+            pickle.dump({"fig": fig, "kw": keep}, fh, protocol=4)
         os.replace(tmp, path_for(image_path))   # never leave a half-written pickle
         return True
     except Exception:
@@ -65,16 +75,28 @@ def editable(image_path):
     return os.path.isfile(path_for(image_path))
 
 
-def load(image_path):
-    """The figure that produced this image, or None."""
+def _payload(image_path):
     p = path_for(image_path)
     if not os.path.isfile(p):
         return None
     try:
         with open(p, "rb") as fh:
-            return pickle.load(fh)
+            d = pickle.load(fh)
     except Exception:
         return None                             # a stale pickle must not break the gallery
+    return d if isinstance(d, dict) else {"fig": d, "kw": {}}
+
+
+def load(image_path):
+    """The figure that produced this image, or None."""
+    d = _payload(image_path)
+    return d["fig"] if d else None
+
+
+def save_kwargs(image_path):
+    """How that image was written, so it can be written the same way again."""
+    d = _payload(image_path)
+    return dict(d["kw"]) if d else {}
 
 
 def write(fig, image_path, also=(".pdf",)):
@@ -84,12 +106,14 @@ def write(fig, image_path, also=(".pdf",)):
     during an engine, so a bare savefig would leave the pickle holding the figure as it was
     before the edit, and reopening the editor would show the old colours back again.
     """
-    fig.savefig(image_path)
+    kw = save_kwargs(image_path)
+    fig.savefig(image_path, **kw)
     stem = os.path.splitext(image_path)[0]
+    pdf_kw = {k: v for k, v in kw.items() if k != "dpi"}   # dpi is meaningless for vector
     for ext in also:
         if os.path.isfile(stem + ext):   # engines write a PDF beside the PNG; keep it in step
-            fig.savefig(stem + ext)
-    return save(fig, image_path)
+            fig.savefig(stem + ext, **pdf_kw)
+    return save(fig, image_path, kw)
 
 
 def forget(image_path):
@@ -121,7 +145,7 @@ class capture(object):
             try:
                 name = fname if isinstance(fname, str) else getattr(fname, "name", "")
                 if name and os.path.splitext(name)[1].lower() in exts:
-                    save(fig, name)
+                    save(fig, name, kw)
             except Exception:
                 pass                            # capturing must never break a run
             return out

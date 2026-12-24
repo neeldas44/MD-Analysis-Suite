@@ -150,3 +150,55 @@ class CacheTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SaveOptions(unittest.TestCase):
+    """The engines save with bbox_inches='tight'; rewriting without it crops the heading."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = os.environ.get(fig_cache.CACHE_ENV)
+        os.environ[fig_cache.CACHE_ENV] = os.path.join(self.tmp.name, "cache")
+        self.png = os.path.join(self.tmp.name, "p.png")
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop(fig_cache.CACHE_ENV, None)
+        else:
+            os.environ[fig_cache.CACHE_ENV] = self.old
+        plt.close("all")
+        self.tmp.cleanup()
+
+    def _fig(self):
+        fig, ax = plt.subplots()
+        ax.plot([0, 1], [0, 1])
+        fig.text(0.125, 1.0, "Heading above the axes", size=16, ha="left", va="bottom")
+        return fig
+
+    def test_the_options_are_remembered(self):
+        with fig_cache.capture():
+            self._fig().savefig(self.png, dpi=600, bbox_inches="tight")
+        kw = fig_cache.save_kwargs(self.png)
+        self.assertEqual(kw.get("bbox_inches"), "tight")
+        self.assertEqual(kw.get("dpi"), 600)
+
+    def test_rewriting_keeps_the_heading_that_sits_above_the_axes(self):
+        with fig_cache.capture():
+            self._fig().savefig(self.png, dpi=100, bbox_inches="tight")
+        tall = Image_height(self.png)
+        fig = fig_cache.load(self.png)
+        fig_cache.write(fig, self.png)
+        self.assertEqual(Image_height(self.png), tall,
+                         "the heading was cropped, so bbox_inches was not reused")
+
+    def test_unknown_options_are_not_carried_over(self):
+        with fig_cache.capture():
+            self._fig().savefig(self.png, format="png")
+        self.assertNotIn("format", fig_cache.save_kwargs(self.png))
+
+
+def Image_height(path):
+    with open(path, "rb") as fh:
+        fh.seek(20)
+        import struct
+        return struct.unpack(">I", fh.read(4))[0]
