@@ -107,6 +107,24 @@ python md_analysis_suite_win.py
 
 From source, the GUI runs the `.py` modules next to it, so edits take effect at once.
 
+#### Qt front end (experimental)
+
+A second front end built on PySide6 is in the repository alongside the Tk one:
+
+```bash
+python -m pip install PySide6
+python md_analysis_suite_qt.py [RUN_FOLDER]
+```
+
+It runs the same engines through the same contract and reads the module list from the Tk
+app, so the two cannot disagree about which analyses exist. It is a `QWidget`
+(`analysis_widget.AnalysisWidget`) with a thin window around it, so another Qt program can
+embed the analysis view instead of launching a separate window.
+
+**The shipped executable is still the Tk app.** The Qt one is not built by `build.py` yet,
+and the MM-PBSA parameter editor is still only in the Tk front end. Use it if you want the
+newer interface or want to embed the view; use the Tk app for a complete MM-PBSA run.
+
 ### Build the standalone app yourself
 
 ```bash
@@ -146,6 +164,25 @@ Drift* RMSD (several nm) means it left the pocket. In that case, restrict the MM
 the bound part of the trajectory.
 
 ---
+
+## Opening on a run folder
+
+Both front ends accept a run folder, or a parent of several, as an argument:
+
+```bash
+MD_Analysis_Suite.exe /path/to/run
+```
+
+The folders are discovered and queued at startup, so a program that has just finished a
+simulation can hand the run straight over instead of leaving you to browse back to it. A
+path that holds no trajectory and topology is reported in the console rather than as a
+pop-up, since on startup it came from a program rather than from someone choosing it.
+
+## Viewing the figures
+
+**View Plots** shows every `.png` the selected runs produced as thumbnails; click one for
+full size. With nothing selected it shows the figures from every queued run, which is the
+quick way to compare the same analysis across a batch.
 
 ## Membranes and channels
 
