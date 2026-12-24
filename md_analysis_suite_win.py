@@ -45,6 +45,78 @@ EMBEDDED_ENGINES = {}
 
 USER_OVERRIDE_DIR = os.path.join(os.path.expanduser("~"), ".md_analysis_suite", "custom_engines")
 
+class PlotWindow(tk.Toplevel):
+    """A thumbnail grid of the figures in a run folder, with a full-size view on click.
+
+    Thumbnails are made with PIL, which the app already carries for its window icon, and a
+    reference to every PhotoImage is kept on the instance: Tk does not own them, so without
+    that the images are garbage collected and the grid draws blank.
+    """
+
+    # four of these plus their padding must fit inside the window's width once the
+    # scrollbar has taken its share, or the fourth column is clipped
+    THUMB = (248, 196)
+
+    def __init__(self, master, items, log=None):
+        super().__init__(master)
+        self.title(f"Plots ({len(items)})")
+        self.geometry("1100x760")
+        self._refs = []
+        self._log = log
+
+        bar = ttk.Frame(self, padding=(8, 6))
+        bar.pack(fill=tk.X)
+        self._caption = ttk.Label(bar, text="Click a plot to see it full size.")
+        self._caption.pack(side=tk.LEFT)
+        ttk.Button(bar, text="Close", command=self.destroy).pack(side=tk.RIGHT)
+
+        canvas = tk.Canvas(self, highlightthickness=0)
+        bar_y = ttk.Scrollbar(self, orient=tk.VERTICAL, command=canvas.yview)
+        grid = ttk.Frame(canvas)
+        grid.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=grid, anchor="nw")
+        canvas.configure(yscrollcommand=bar_y.set)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        bar_y.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-e.delta / 120), "units"))
+
+        from PIL import Image, ImageTk
+        cols, bad = 4, 0
+        for i, (folder, path) in enumerate(items):
+            try:
+                im = Image.open(path)
+                im.thumbnail(self.THUMB, Image.LANCZOS)
+                photo = ImageTk.PhotoImage(im)
+            except Exception:
+                bad += 1                      # a half-written figure must not stop the rest
+                continue
+            self._refs.append(photo)
+            cell = ttk.Frame(grid, padding=6)
+            cell.grid(row=i // cols, column=i % cols, sticky="n")
+            lbl = ttk.Label(cell, image=photo, cursor="hand2")
+            lbl.pack()
+            lbl.bind("<Button-1>", lambda e, pth=path: self._full(pth))
+            ttk.Label(cell, text=os.path.basename(path), wraplength=self.THUMB[0]).pack()
+            if len(items) > 1 and (i == 0 or items[i - 1][0] != folder):
+                ttk.Label(cell, text=os.path.basename(folder), foreground="#2a6fb0").pack()
+        if bad and log:
+            log(f"[PLOTS] {bad} image(s) could not be read.\n")
+
+    def _full(self, path):
+        from PIL import Image, ImageTk
+        top = tk.Toplevel(self)
+        top.title(os.path.basename(path))
+        im = Image.open(path)
+        # fit the screen rather than opening a window larger than the display
+        mw, mh = int(top.winfo_screenwidth() * 0.9), int(top.winfo_screenheight() * 0.85)
+        if im.width > mw or im.height > mh:
+            im.thumbnail((mw, mh), Image.LANCZOS)
+        photo = ImageTk.PhotoImage(im)
+        top._ref = photo
+        ttk.Label(top, image=photo).pack()
+        ttk.Label(top, text=path).pack(pady=(2, 6))
+
+
 PIPELINE_STEPS = [
     ("GROMACS PBC & XVG Prep (WSL2)", "prep_gmx.py", True),
     ("RMSD Analysis", "rmsd.py", True),
@@ -511,6 +583,7 @@ class MDPipelineGUI:
         ttk.Button(btn_bar, text="Edit Selected Files", command=self.edit_selected_mapping).pack(side=tk.LEFT, padx=4)
         ttk.Button(btn_bar, text="Remove Selected", command=self.remove_selected).pack(side=tk.LEFT, padx=4)
         ttk.Button(btn_bar, text="Clear All", command=self.clear_all).pack(side=tk.LEFT, padx=4)
+        ttk.Button(btn_bar, text="View Plots", command=self.view_plots).pack(side=tk.LEFT, padx=4)
 
         cols = ("status", "folder", "xtc", "tpr", "gro", "ndx")
         self.tree = ttk.Treeview(left_frame, columns=cols, show="headings", selectmode="extended", height=10)
@@ -810,10 +883,49 @@ class MDPipelineGUI:
     # --------------------------------------------------------------------------
     # Folder Management
     # --------------------------------------------------------------------------
+    # --------------------------------------------------------------------------
+    # Plot viewer
+    # --------------------------------------------------------------------------
+    def view_plots(self):
+        """Show the plots of the selected runs (or of every queued run) in one window.
+
+        Every engine writes its figures straight into the run folder with matplotlib, and
+        until now nothing displayed them: the only way to see what an analysis produced was
+        to leave the app and open a file browser.
+        """
+        sel = list(self.tree.selection()) or list(self.targets)
+        if not sel:
+            messagebox.showinfo("No Runs", "Add a run folder first; its plots appear here once an analysis has produced them.")
+            return
+        found = []
+        for folder in sel:
+            for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+                if name.lower().endswith(".png"):
+                    found.append((folder, os.path.join(folder, name)))
+        if not found:
+            messagebox.showinfo(
+                "No Plots Yet",
+                "No .png figures in:\n" + "\n".join(sel[:6])
+                + "\n\nRun an analysis first; each module writes its figures into the run folder.")
+            return
+        PlotWindow(self.root if hasattr(self, "root") else self.tree.winfo_toplevel(), found, self.log)
+
     def add_folder(self):
         chosen = filedialog.askdirectory(title="Select MD Simulation Folder or Parent Batch Directory")
         if not chosen:
             return
+        self.add_folder_path(chosen)
+
+    def add_folder_path(self, chosen, quiet=False):
+        """Queue a run folder (or a parent of several) without going through the dialog.
+
+        Split out of add_folder so a folder can also arrive on the command line: a calling program
+        hands over the run it has just finished, and the user would otherwise have to browse
+        back to a path they had just watched it write.
+
+        quiet suppresses the "nothing found" pop-up, because on startup the folder comes from
+        another program rather than from someone picking it.
+        """
         discovered = discover_simulation_folders(
             chosen,
             self.var_pat_xtc.get().strip() or "*.xtc",
@@ -822,11 +934,14 @@ class MDPipelineGUI:
             self.var_pat_ndx.get().strip() or "*.ndx",
         )
         if not discovered:
+            if quiet:
+                self.log(f"[DISCOVER] No run with both .xtc and .tpr under '{chosen}' yet.\n")
+                return 0
             messagebox.showwarning(
                 "No MD Runs Detected",
                 f"No folders containing both trajectory (.xtc) and topology (.tpr) files were found under:\n{chosen}",
             )
-            return
+            return 0
 
         added = 0
         for folder_path, resolved in discovered:
@@ -838,6 +953,7 @@ class MDPipelineGUI:
                 )
                 added += 1
         self.log(f"[DISCOVER] Added {added} simulation folder(s) from '{chosen}'.\n")
+        return added
 
 
     def launch_mmpbsa_setup(self):
@@ -1131,6 +1247,15 @@ if __name__ == "__main__":
     except Exception:
         pass
     app = MDPipelineGUI(root)
+    # A folder given on the command line is queued straight away. A calling program passes the run it
+    # has just finished, so clicking through to analysis lands on that run instead of an empty
+    # list and a file browser.
+    for _arg in sys.argv[1:]:
+        if os.path.isdir(_arg):
+            try:
+                app.add_folder_path(os.path.abspath(_arg), quiet=True)
+            except Exception as _e:                      # never let it stop the app opening
+                app.log(f"[DISCOVER] Could not queue '{_arg}': {_e}\n")
     try:
         root.mainloop()
     finally:
