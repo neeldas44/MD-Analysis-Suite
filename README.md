@@ -184,6 +184,22 @@ pop-up, since on startup it came from a program rather than from someone choosin
 full size. With nothing selected it shows the figures from every queued run, which is the
 quick way to compare the same analysis across a batch.
 
+### Restyling a figure (Qt front end)
+
+Each thumbnail offers **Edit colours & fonts**, which reopens the figure itself rather than
+the image: series colours, the colormap on a landscape, the heading, titles, axis and
+legend text, and font sizes. The legend follows a colour change. Saving rewrites the PNG and
+the PDF beside it with the options the module used, so nothing is cropped or downsampled.
+
+Only the styling changes; the numbers behind the figure are never touched. A plot is
+editable only if its figure was captured while the module ran, so re-run a module to make
+its figures editable, and modules that draw inside their own environment — Membrane
+Properties and Channel Pore Profile — are marked *not editable*.
+
+The captured figures live under `~/.md_analysis_suite/figcache`, deliberately not in the run
+folder: they are Python pickles, and a pickle that travelled with a shared run folder could
+run code on whoever opened it.
+
 ## Membranes and channels
 
 Two optional steps work on the **whole system** (`md.xtc` + `md.tpr`/`md.gro`), not on the
