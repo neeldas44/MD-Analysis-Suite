@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Q(t): the fraction of a reference structure's contacts still present over time.
 
-Q is only meaningful against a stated reference, and the reference here is the FIRST
-FRAME of the trajectory unless MD_NATIVE_REF names a structure file. The first
-production frame is not the deposited structure: it has been minimised, heated and
-equilibrated, so Q = 1 at t = 0 by construction and what the curve shows is drift away
-from the equilibrated state, not from the crystal. Every output says which reference
-was used.
+Q is only meaningful against a stated reference, and the reference here is always the
+FIRST FRAME of the trajectory. The first production frame is not the deposited
+structure: it has been minimised, heated and equilibrated, so Q = 1 at t = 0 by
+construction and what the curve shows is drift away from the equilibrated state, not
+from the crystal. Every output says so.
+
+There is deliberately no option to supply an external reference structure. The atom
+indices chosen from the reference are reused on the trajectory, so a reference with any
+other atom ordering -- a deposited PDB being the obvious case, with its different
+hydrogens, altlocs and missing loops -- would silently compare the wrong atoms and
+still produce a plausible curve.
 
 The contact definition is geometric and plain: a residue pair counts as in contact when
 its closest heavy atoms are within the cutoff. No smooth switching function and no
@@ -51,14 +56,9 @@ def main():
     print(" NATIVE CONTACTS Q(t)")
     print("=" * 70)
 
-    ref_file = os.environ.get("MD_NATIVE_REF", "").strip()
-    if ref_file and os.path.exists(ref_file):
-        ref_raw = md.load(ref_file)
-        ref_label = ref_file
-    else:
-        ref_raw = md.load_frame(traj_file, 0, top=top_file)
-        ref_label = "frame 0 of %s (the first production frame, not the deposited " \
-                    "structure)" % traj_file
+    ref_raw = md.load_frame(traj_file, 0, top=top_file)
+    ref_label = "frame 0 of %s (the first production frame, not the deposited " \
+                "structure)" % traj_file
 
     atoms, missed = mdtop.peptide_atoms(ref_raw.topology)
     if atoms.size == 0:
@@ -112,7 +112,8 @@ def main():
         fig.savefig("plot_native_contacts.%s" % ext, **mdviz.SAVE)
 
     with open("native_contacts.csv", "w", newline="\n") as fh:
-        fh.write("time,%s,Q\n" % tlabel.replace(" ", "_"))
+        # the first column is the frame index, not a time; it was labelled "time"
+        fh.write("frame,%s,Q\n" % tlabel.replace(" ", "_"))
         for k in range(q.size):
             fh.write("%d,%.4f,%.4f\n" % (k, t[k], q[k]))
 
@@ -130,7 +131,7 @@ def main():
              "  Lowest Q                  : %.3f" % float(q.min()),
              "  Q = 1 at the start by construction when the reference is frame 0; the",
              "  curve is drift from the equilibrated state, not from the crystal.",
-             "  Point MD_NATIVE_REF at a structure file to compare against that instead."]
+             "  The reference is always the first frame; there is no option to change it."]
     open("native_contacts_summary.txt", "w", encoding="utf-8").write("\n".join(lines) + "\n")
     print("\n".join(lines[6:9]))
     print("\n[DONE] plot_native_contacts.png / .pdf, native_contacts.csv, "

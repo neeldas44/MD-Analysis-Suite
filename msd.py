@@ -26,9 +26,17 @@ import md_topology_utils as mdtop   # noqa: E402
 import mdviz             # noqa: E402
 
 TPR = os.environ.get("MD_TPR", "").strip() or "md.tpr"
-XTC = os.environ.get("MD_XTC_RAW", "").strip() or "md.xtc"
+XTC = os.environ.get("MD_XTC", "").strip() or "md.xtc"
 
-WATER_O = "name OW OH2 OW1"
+WATER_O = 'resname SOL TIP3 TIP3P HOH WAT SPC and name OW OH2 OW1 O'
+# Ions are selected by RESIDUE name, not atom name. "name NA" also matches the four
+# porphyrin nitrogens of a heme (NA NB NC ND) and "name CL" a chlorine in a ligand, and
+# either would be averaged into the ion curve with no warning. A monatomic ion is its own
+# residue, so resname is both narrower and sufficient. K+ gets its own row: it was
+# previously folded in with sodium through the POT atom name, which reported potassium
+# as sodium.
+# AMBER names its ions Na+ and Cl-, and + and - are operators in a gmx selection,
+# so those have to be quoted.
 # Every phospholipid carries a headgroup phosphorus; Martini calls its bead PO4. This
 # deliberately does not try to name lipids: a resname list would be a list this script
 # has to be right about, and what is actually wanted here is "the headgroups". It does
@@ -38,8 +46,9 @@ LIPID_P = "name P PO4 P8 P31"
 # (label, selection, lateral axis or None, output file)
 RUNS = [
     ("Water O", WATER_O, None, "msd_water.xvg"),
-    ("Na+", 'name NA SOD POT "Na+"', None, "msd_na.xvg"),
-    ("Cl-", 'name CL CLA "Cl-"', None, "msd_cl.xvg"),
+    ("Na+", 'resname NA SOD "Na+"', None, "msd_na.xvg"),
+    ("K+", 'resname K POT "K+"', None, "msd_k.xvg"),
+    ("Cl-", 'resname CL CLA "Cl-"', None, "msd_cl.xvg"),
     ("Lipid headgroup P (lateral)", LIPID_P, "z", "msd_lipid_lateral.xvg"),
 ]
 

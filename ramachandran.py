@@ -120,8 +120,11 @@ def main():
         for k, r in enumerate(res):
             # circular statistics: a residue sitting near +-180 has a plain standard
             # deviation of about 180 degrees while never actually moving
+            # residue_label adds the chain letter only in a multi-chain system, where
+            # resSeq alone repeats and would merge two residues into one row
             fh.write("%d,%s,%.1f,%.1f,%.1f,%.1f\n"
-                     % (top.residue(r).resSeq, names[k],
+                     % (top.residue(r).resSeq,
+                        mdtop.residue_label(top.residue(r)),
                         np.degrees(np.angle(np.mean(np.exp(1j * np.radians(phi[:, k]))))),
                         np.degrees(np.angle(np.mean(np.exp(1j * np.radians(psi[:, k]))))),
                         np.degrees(np.sqrt(-2 * np.log(

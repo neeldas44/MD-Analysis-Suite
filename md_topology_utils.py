@@ -217,6 +217,21 @@ def peptide_atoms(topology):
     return np.array(atoms, dtype=int), missed
 
 
+def residue_label(residue, multichain=None):
+    """A residue name that stays unique when the system has more than one chain.
+
+    Residue numbering restarts in a second chain, so "ASP12" alone names two different
+    residues in a dimer and a CSV keyed on it silently merges them. The chain letter is
+    added only when there IS more than one chain, so single-chain output is unchanged.
+    """
+    if multichain is None:
+        multichain = residue.chain.topology.n_chains > 1
+    if not multichain:
+        return "%s%d" % (residue.name, residue.resSeq)
+    return "%s:%s%d" % (chr(ord("A") + residue.chain.index % 26),
+                        residue.name, residue.resSeq)
+
+
 def peptide_residues(topology):
     """Residue indices carrying a full N-CA-C backbone, in order.
 

@@ -5,7 +5,7 @@ Two reasons this does not use md_noPBC.xtc like most of the suite: Stage 0 strip
 system down to protein (and ligand) and then fits every frame onto the backbone with
 -fit rot+trans. g(r) to water cannot be computed from a file with no water in it, and
 a fitted trajectory has had the very motion removed that the pair distribution is
-about. So this reads md.xtc/md.tpr -- the raw production files MD Runner writes at the
+about. So this reads md.xtc/md.tpr -- the raw production files written at the
 run root -- and lets gmx rdf do the binning, with its own periodicity handling.
 
 Writes rdf_*.xvg (gmx's own numbers), a plot, and rdf_summary.txt with the first-peak
@@ -27,7 +27,7 @@ import md_topology_utils as mdtop   # noqa: E402
 import mdviz             # noqa: E402
 
 TPR = os.environ.get("MD_TPR", "").strip() or "md.tpr"
-XTC = os.environ.get("MD_XTC_RAW", "").strip() or "md.xtc"
+XTC = os.environ.get("MD_XTC", "").strip() or "md.xtc"
 
 # (label, reference selection, target selection, output file).
 #
@@ -36,14 +36,21 @@ XTC = os.environ.get("MD_XTC_RAW", "").strip() or "md.xtc"
 # dominates: the first run of this script reported g = 59.7 at 0.096 nm for "water O -
 # water O", which is that bond and not a coordination shell at all. Water oxygens are
 # OW under the GROMACS water models and OH2 under CHARMM's, so both names are given.
-WATER_O = "name OW OH2 OW1"
+WATER_O = 'resname SOL TIP3 TIP3P HOH WAT SPC and name OW OH2 OW1 O'
+# Ions are selected by RESIDUE name, not atom name. "name NA" also matches the four
+# porphyrin nitrogens of a heme (NA NB NC ND) and "name CL" a chlorine in a ligand, and
+# either would be averaged into the ion curve with no warning. A monatomic ion is its own
+# residue, so resname is both narrower and sufficient. K+ gets its own row: it was
+# previously folded in with sodium through the POT atom name, which reported potassium
+# as sodium.
 # AMBER really does name its ions Na+ and Cl-, and + and - are operators in a gmx
 # selection, so those names have to be quoted inside the expression.
 PAIRS = [
     ("Protein - water O", 'group "Protein"', WATER_O, "rdf_protein_water.xvg"),
     ("Water O - water O", WATER_O, WATER_O, "rdf_water_water.xvg"),
-    ("Na+ - water O", 'name NA SOD POT "Na+"', WATER_O, "rdf_na_water.xvg"),
-    ("Cl- - water O", 'name CL CLA "Cl-"', WATER_O, "rdf_cl_water.xvg"),
+    ("Na+ - water O", 'resname NA SOD "Na+"', WATER_O, "rdf_na_water.xvg"),
+    ("K+ - water O", 'resname K POT "K+"', WATER_O, "rdf_k_water.xvg"),
+    ("Cl- - water O", 'resname CL CLA "Cl-"', WATER_O, "rdf_cl_water.xvg"),
 ]
 
 

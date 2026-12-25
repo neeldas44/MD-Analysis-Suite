@@ -24,7 +24,8 @@ import mdviz                        # noqa: E402
 
 CUTOFF_NM = float(os.environ.get("MD_CONTACT_CUTOFF_NM", "0.45"))
 MIN_SEP = int(os.environ.get("MD_CONTACT_MIN_SEP", "3"))   # |i - j| in residues
-CHUNK = 100
+CHUNK = 100         # upper bound; the real chunk is scaled by the pair count below
+PAIR_FRAME_BUDGET = 20_000_000   # pairs x frames held at once
 SCHEME = "closest-heavy"   # nearest heavy atoms of the two residues, hydrogens ignored
 
 
@@ -67,7 +68,15 @@ def main():
 
     count = np.zeros(len(pairs), dtype=np.int64)
     frames = 0
-    for chunk in md.iterload(traj_file, top=top_file, chunk=CHUNK):
+    # One chunk holds n_pairs x n_frames distances, and n_pairs grows as the square of
+    # the residue count: at 100 frames a 2000-residue system would allocate two orders of
+    # magnitude more than a 200-residue one. Scale the chunk so the allocation is bounded
+    # whatever the system size; small systems still get the full CHUNK.
+    per_read = max(5, min(CHUNK, PAIR_FRAME_BUDGET // max(len(pairs), 1)))
+    if per_read < CHUNK:
+        print(" %d residue pairs, so reading %d frames at a time rather than %d"
+              % (len(pairs), per_read, CHUNK))
+    for chunk in md.iterload(traj_file, top=top_file, chunk=per_read):
         sub = chunk.atom_slice(atoms)
         d, _ = md.compute_contacts(sub, contacts=pairs, scheme=SCHEME, periodic=False)
         count += (d < CUTOFF_NM).sum(axis=0)
@@ -82,7 +91,8 @@ def main():
     grid[pairs[:, 0], pairs[:, 1]] = occ
     grid[pairs[:, 1], pairs[:, 0]] = occ
 
-    resseq = [ref.topology.residue(i).resSeq for i in range(n_res)]
+    multi = ref.topology.n_chains > 1
+    resseq = [mdtop.residue_label(ref.topology.residue(i), multi) for i in range(n_res)]
     fig, ax = mdviz.plt.subplots(figsize=(7.2, 6.4))
     im = ax.imshow(grid, origin="lower", cmap="viridis", vmin=0, vmax=1,
                    extent=(resseq[0], resseq[-1], resseq[0], resseq[-1]))
@@ -101,7 +111,9 @@ def main():
             if occ[k] <= 0:
                 break
             i, j = pairs[k]
-            fh.write("%d,%s,%d,%s,%.4f\n"
+            # resseq holds chain-aware labels (e.g. "B:ASP12" in a dimer), so these
+            # are strings, not numbers
+            fh.write("%s,%s,%s,%s,%.4f\n"
                      % (resseq[i], ref.topology.residue(i).name,
                         resseq[j], ref.topology.residue(j).name, occ[k]))
 

@@ -30,7 +30,7 @@ import md_topology_utils as mdtop   # noqa: E402
 import mdviz                        # noqa: E402
 
 TPR = os.environ.get("MD_TPR", "").strip() or "md.tpr"
-XTC = os.environ.get("MD_XTC_RAW", "").strip() or "md.xtc"
+XTC = os.environ.get("MD_XTC", "").strip() or "md.xtc"
 SLICES = int(os.environ.get("MD_DENSITY_SLICES", "100"))
 LIPID_P = "name P P31 P8 PO4"
 NDX = "density_groups.ndx"
@@ -97,9 +97,9 @@ def main():
     wanted = [g for g in ("System", "Protein", "Other", "Water") if sizes.get(g)]
     if pname:
         wanted.append(pname)
-    if "Other" not in wanted:
-        print(" No lipid-like group ('Other') in this system: this is a density profile")
-        print(" along z of whatever is here, not a membrane profile.")
+    if not sizes.get(pname):
+        print(" No headgroup phosphorus in this system, so it is not treated as a")
+        print(" membrane: this is a density profile along z of whatever is here.")
     if len(wanted) < 2:
         print("Skipped: fewer than two groups to profile.")
         return 0
@@ -108,7 +108,11 @@ def main():
     # -center makes gmx ask for the centering group BEFORE the -ng profile groups, so
     # one more name goes in than -ng says. Centre on the lipids where there are any:
     # centring on System lets the water, which is most of the mass, set the origin.
-    centre = "Other" if sizes.get("Other") else "System"
+    # Whether this is a membrane is decided by headgroup PHOSPHORUS, not by the
+    # presence of "Other": make_ndx puts ions in "Other" too, so a soluble system with a
+    # few Na+ used to centre on its ions and then print bilayer wording at the end.
+    membrane = bool(sizes.get(pname))
+    centre = "Other" if membrane else ("Protein" if sizes.get("Protein") else "System")
     print(" Slices     : %d, along Z, centred per frame on %s" % (SLICES, centre))
 
     out = "density_z.xvg"
@@ -143,9 +147,15 @@ def main():
              "  Source  : %s + %s (raw, unfitted, whole system)" % (TPR, XTC),
              "  Binning : gmx density, %d slices along Z, centred per frame on %s,"
              % (SLICES, centre),
-             "            no -symm, so an asymmetric bilayer reads as asymmetric.",
              "  Groups  : %s" % ", ".join(wanted)]
-    if pname:
+    if membrane:
+        lines.insert(3, "            no -symm, so an asymmetric bilayer reads as "
+                        "asymmetric.")
+    else:
+        lines.append("  No headgroup phosphorus here, so this is not a bilayer profile "
+                     "and")
+        lines.append("  nothing below is a leaflet measurement.")
+    if membrane:
         zp, dp = cols[wanted.index(pname)]
         # the two headgroup maxima, read off gmx's own bins, are the leaflets
         half = len(dp) // 2

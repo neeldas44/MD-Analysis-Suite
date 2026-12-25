@@ -41,8 +41,9 @@ def pick_files():
 def label(top, donor_h, acceptor):
     d = top.atom(donor_h).residue
     a = top.atom(acceptor).residue
-    return ("%s%d %s" % (d.name, d.resSeq, top.atom(donor_h).name),
-            "%s%d %s" % (a.name, a.resSeq, top.atom(acceptor).name))
+    multi = top.n_chains > 1
+    return ("%s %s" % (mdtop.residue_label(d, multi), top.atom(donor_h).name),
+            "%s %s" % (mdtop.residue_label(a, multi), top.atom(acceptor).name))
 
 
 def main():
