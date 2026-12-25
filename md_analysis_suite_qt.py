@@ -12,9 +12,11 @@ import sys
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMainWindow
 
-from analysis_widget import AnalysisWidget
-
+# analysis_widget is NOT imported here. It pulls in numpy, matplotlib and the step
+# registry, about 4.5 s measured with -X importtime, and anything imported at module
+# level happens before main() can put a splash up -- i.e. after the wait it covers.
 CLASSIC_FLAG = "--classic"
+APP_VERSION = "1.0.7"
 
 
 def launch_classic():
@@ -40,6 +42,7 @@ class Window(QMainWindow):
         super().__init__()
         self.setWindowTitle("MD Post-Processing & MM-PBSA/GBSA Batch Suite")
         self.resize(1400, 900)
+        from analysis_widget import AnalysisWidget   # deferred: see the note at the top
         self.view = AnalysisWidget(self)
         # only the standalone window offers this: see launch_classic
         self.view.classic_launcher = launch_classic
@@ -89,6 +92,32 @@ def selftest(folder, names):
     return 0 if ok else 1
 
 
+# (module, where the bar stands once it has loaded). The shares are proportional to
+# the import times: numpy and matplotlib together are most of the wait, and
+# md_analysis_suite_win brings in the step registry and tkinter on top of them.
+STAGES = [
+    ("numpy", 0.22),
+    ("matplotlib", 0.48),
+    ("matplotlib.pyplot", 0.62),
+    ("md_analysis_suite_win", 0.80),
+    ("analysis_widget", 0.93),
+]
+
+
+def _splash():
+    """The startup window, or None. Never worth failing to start over."""
+    if "--no-splash" in sys.argv:          # --smoke keeps it: the build check should cover it
+        return None
+    try:
+        from splash import Splash
+        s = Splash(version="v" + APP_VERSION)
+        s.show()
+        s.set_progress(0.04)
+        return s
+    except Exception:
+        return None
+
+
 def main():
     if "--selftest" in sys.argv:
         i = sys.argv.index("--selftest")
@@ -100,8 +129,21 @@ def main():
         classic.run_classic([a for a in sys.argv[1:] if not a.startswith("-")])
         return
     app = QApplication(sys.argv)
+    splash = _splash()
+    if splash is not None:
+        import importlib
+        for name, mark in STAGES:
+            try:
+                importlib.import_module(name)
+            except Exception:
+                pass        # Window() will raise properly if it truly matters
+            splash.set_progress(mark)
     w = Window()
+    if splash is not None:
+        splash.set_progress(0.97)
     w.show()
+    if splash is not None:
+        splash.finish(w)
     for arg in sys.argv[1:]:
         if os.path.isdir(arg):
             w.view.add_folder_path(os.path.abspath(arg), quiet=True)

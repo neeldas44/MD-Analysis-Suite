@@ -59,14 +59,21 @@ and runs the whole pipeline in batch. No scripting needed.
 
 ### Option A — Standalone app (no Python needed)
 
-Download the file for your OS from the
-[**latest release**](https://github.com/neeldas44/MD-Analysis-Suite/releases/latest):
+Download the archive for your OS from the
+[**latest release**](https://github.com/neeldas44/MD-Analysis-Suite/releases/latest) and
+extract it. **Keep the folder together** — the executable loads the rest of the app from
+beside it, so moving it out on its own will not start.
 
 | OS | File | How to run |
 |---|---|---|
-| Windows 10/11 (x64) | `MD_Analysis_Suite-Windows-x64.exe` | Double-click. If SmartScreen warns, choose *More info → Run anyway*. |
-| Linux (x64) | `MD_Analysis_Suite-Linux-x64` | `chmod +x MD_Analysis_Suite-Linux-x64 && ./MD_Analysis_Suite-Linux-x64` |
-| macOS (Apple Silicon) | `MD_Analysis_Suite-macOS-arm64.zip` | Unzip, then right-click → *Open* the first time (the app is unsigned). Or run `xattr -d com.apple.quarantine MD_Analysis_Suite`. |
+| Windows 10/11 (x64) | `MD_Analysis_Suite-Windows-x64.zip` | Extract, then run `MD_Analysis_Suite\MD_Analysis_Suite.exe`. If SmartScreen warns, choose *More info → Run anyway*. |
+| Linux (x64) | `MD_Analysis_Suite-Linux-x64.zip` | `unzip`, then `chmod +x MD_Analysis_Suite/MD_Analysis_Suite && ./MD_Analysis_Suite/MD_Analysis_Suite` |
+| macOS (Apple Silicon) | `MD_Analysis_Suite-macOS-arm64.zip` | Unzip, then right-click → *Open* the first time (the app is unsigned). Or run `xattr -dr com.apple.quarantine MD_Analysis_Suite.app`. |
+
+From v1.0.7 the app ships as a folder rather than a single file. A one-file build had to
+unpack ~200 MB to a temp directory before Python started, which is several seconds of
+nothing on screen; unpacked already, it starts in about a third of the time and the
+loading screen appears almost at once.
 
 The RMSD, RMSF, Rg, SASA, contact, plotting and report modules work immediately. **Step 0
 (GROMACS prep) and Step 7 (gmx_MMPBSA) need GROMACS and gmx_MMPBSA.** Install them as below.

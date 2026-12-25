@@ -147,10 +147,19 @@ def check():
 def build_exe():
     pack()
     sep = ";" if os.name == "nt" else ":"
-    icon_args = ["--icon=app_logo.ico", "--add-data", f"app_logo.ico{sep}."] if os.name == "nt" else ["--add-data", f"app_logo.png{sep}."]
+    # the .ico goes in on every platform: the Qt window reads app_logo.ico for its
+    # window icon regardless of where it runs. --icon is Windows and macOS only.
+    data = [a for f in ("app_logo.ico", "app_logo.png", "splash.png")
+            for a in ("--add-data", f"{f}{sep}.")]
+    icon_args = (["--icon=app_logo.ico"] if os.name == "nt" else []) + data
     hidden = ["--hidden-import=" + m for m in ENGINE_IMPORTS + QT_IMPORTS]
     cmd = [
-        sys.executable, "-m", "PyInstaller", "--onefile", "--windowed", "--noconfirm",
+        # A folder, not one file. A onefile exe unpacks the whole bundle to a temp
+        # directory before Python starts, which is seconds in which nothing of ours
+        # can draw -- the splash would appear after the wait it exists to cover, and
+        # the only thing that can draw first is PyInstaller's own bootloader splash,
+        # a second window that is not DPI-aware.
+        sys.executable, "-m", "PyInstaller", "--onedir", "--windowed", "--noconfirm",
         # the name is a contract: a calling program finds this app by an
         # "MD_Analysis_Suite" prefix, and the release assets are named from it
         "--name", "MD_Analysis_Suite", *icon_args,
@@ -164,7 +173,8 @@ def build_exe():
         reset()
     if rc != 0:
         sys.exit(f"[FAIL] PyInstaller exited with code {rc}")
-    print("[OK] Built dist/MD_Analysis_Suite" + (".exe" if os.name == "nt" else ""))
+    print("[OK] Built dist/MD_Analysis_Suite/MD_Analysis_Suite"
+          + (".exe" if os.name == "nt" else "") + " (ship the whole folder)")
 
 
 if __name__ == "__main__":

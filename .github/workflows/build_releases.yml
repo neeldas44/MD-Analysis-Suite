@@ -14,15 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # build.py now makes a folder, not one file, so every asset is an archive.
+          # Each one holds a single top-level entry: MD_Analysis_Suite/ (or .app), so a
+          # caller can find the executable the same way on all three.
           - os: windows-latest
-            artifact_name: MD_Analysis_Suite-Windows-x64.exe
-            built_path: dist/MD_Analysis_Suite.exe
+            artifact_name: MD_Analysis_Suite-Windows-x64.zip
           - os: ubuntu-latest
-            artifact_name: MD_Analysis_Suite-Linux-x64
-            built_path: dist/MD_Analysis_Suite
+            artifact_name: MD_Analysis_Suite-Linux-x64.zip
           - os: macos-latest
             artifact_name: MD_Analysis_Suite-macOS-arm64.zip
-            built_path: dist/MD_Analysis_Suite
 
     runs-on: ${{ matrix.os }}
 
@@ -58,14 +58,24 @@ jobs:
       - name: Build Standalone Binary
         run: python build.py exe
 
+      # A folder cannot be cp'd into place, and `zip -j` would flatten it. Each platform
+      # needs the archiver that keeps its own metadata: ditto for a .app (symlinks and the
+      # exec bit, which a plain zip drops and which an unsigned bundle will not run
+      # without), zip -ry on Linux for the same reason, Compress-Archive on Windows
+      # because Git Bash there has no zip.
       - name: Package Artifact
         shell: bash
         run: |
-          if [[ "${{ matrix.os }}" == "macos-latest" ]]; then
-            zip -j "${{ matrix.artifact_name }}" "${{ matrix.built_path }}"
-          else
-            cp "${{ matrix.built_path }}" "${{ matrix.artifact_name }}"
-          fi
+          case "${{ matrix.os }}" in
+            macos-latest)
+              ditto -c -k --keepParent dist/MD_Analysis_Suite.app "${{ matrix.artifact_name }}" ;;
+            windows-latest)
+              powershell -NoProfile -Command \
+                "Compress-Archive -Path dist/MD_Analysis_Suite -DestinationPath '${{ matrix.artifact_name }}'" ;;
+            *)
+              ( cd dist && zip -qry "../${{ matrix.artifact_name }}" MD_Analysis_Suite ) ;;
+          esac
+          ls -l "${{ matrix.artifact_name }}"
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
