@@ -43,10 +43,15 @@ jobs:
       # fftpack is bundled with GROMACS, so there is no FFTW to fetch or cross-build.
       # It is slower than FFTW, but only PME uses it and this build never runs mdrun.
       # Static linking keeps the result a folder we can copy anywhere, with no loose DLLs.
+      # The generator is deliberately NOT pinned. The first run failed here: the image
+      # is windows-2025-vs2026 and ships Visual Studio 2026, so a pin to "Visual Studio
+      # 17 2022" found no compiler at all. Letting CMake pick the newest installed
+      # Visual Studio survives the image being rolled forward again.
       - name: Configure
         shell: bash
         run: |
-          cmake -S "$SRC" -B build -G "Visual Studio 17 2022" -A x64 \
+          cmake --version
+          cmake -S "$SRC" -B build -A x64 \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PWD/gmx-win64" \
             -DGMX_FFT_LIBRARY=fftpack \
