@@ -97,7 +97,7 @@ def main():
     wanted = [g for g in ("System", "Protein", "Other", "Water") if sizes.get(g)]
     if pname:
         wanted.append(pname)
-    if not sizes.get(pname):
+    if not pname:
         print(" No headgroup phosphorus in this system, so it is not treated as a")
         print(" membrane: this is a density profile along z of whatever is here.")
     if len(wanted) < 2:
@@ -111,7 +111,7 @@ def main():
     # Whether this is a membrane is decided by headgroup PHOSPHORUS, not by the
     # presence of "Other": make_ndx puts ions in "Other" too, so a soluble system with a
     # few Na+ used to centre on its ions and then print bilayer wording at the end.
-    membrane = bool(sizes.get(pname))
+    membrane = pname is not None
     centre = "Other" if membrane else ("Protein" if sizes.get("Protein") else "System")
     print(" Slices     : %d, along Z, centred per frame on %s" % (SLICES, centre))
 
