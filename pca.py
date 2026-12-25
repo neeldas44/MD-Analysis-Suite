@@ -145,6 +145,31 @@ def main():
     for ext in ("png", "pdf"):
         fig.savefig("plot_pca.{}".format(ext), **mdviz.SAVE)
 
+    # ------------------------------------------- free energy on PC1 and PC2
+    # Built here rather than in fel.py on purpose. fel.py runs BEFORE this step in
+    # PIPELINE_STEPS, so on a first run the projections do not exist yet and on a later
+    # one they are the previous run's; reordering the steps would make one analysis
+    # depend on another's output surviving between runs. The projections are in hand
+    # right here, so the landscape is drawn from them directly.
+    #
+    # G = -kT ln(P/Pmax), the same convention fel.py uses, so the deepest basin reads 0
+    # and everything else is relative to it. MD_FEL_TEMPERATURE (K) puts it in kJ/mol;
+    # without it the scale is kT, and the plot says which.
+    pc_fel = None
+    if proj.shape[1] >= 2 and traj.n_frames >= 20:
+        temp = os.environ.get("MD_FEL_TEMPERATURE", "").strip()
+        temperature = float(temp) if temp else None
+        label = os.path.basename(os.getcwd())
+        fig_f = mdviz.fel({label: (proj[:, 0], proj[:, 1])}, temperature=temperature,
+                          xlabel="PC1 (nm)", ylabel="PC2 (nm)")
+        mdviz.title(fig_f, "Free-energy landscape on PC1 and PC2")
+        for ext in ("png", "pdf"):
+            fig_f.savefig("plot_fel_pc.{}".format(ext), **mdviz.SAVE)
+        pc_fel = "kJ/mol at {} K".format(temp) if temperature else "kT"
+    elif proj.shape[1] >= 2:
+        print("Free-energy landscape on PC1/PC2 skipped: {} frames is too few to bin "
+              "into a surface (20 wanted).".format(traj.n_frames))
+
     # ------------------------------------------------------------ summary
     cum = np.cumsum(explained)
     n80 = int(np.searchsorted(cum, 80.0) + 1) if cum.size and cum[-1] >= 80.0 else -1
@@ -156,12 +181,16 @@ def main():
         fh.write("  PC1+PC2 explain   : {:.1f} %\n".format(cum[1] if cum.size > 1 else explained[0]))
         fh.write("  Components for 80%: {}\n".format(n80 if n80 > 0 else "more than listed"))
         fh.write("  Total variance    : {:.4f} nm^2\n".format(total))
+        if pc_fel:
+            fh.write("  PC1/PC2 landscape : plot_fel_pc.png, energies in {}\n".format(pc_fel))
         fh.write("\nA high PC1 share means the motion is dominated by one collective\n"
-                 "mode. Projections are in pca_projections.csv, which a free-energy\n"
-                 "landscape can use in place of RMSD and radius of gyration.\n")
+                 "mode. Projections are in pca_projections.csv. The landscape on PC1 and\n"
+                 "PC2 is drawn here from those projections; fel.py draws the one on RMSD\n"
+                 "and radius of gyration, which is a different pair of coordinates and\n"
+                 "not a replacement for this one.\n")
     print(open("pca_summary.txt").read())
     print("[DONE] plot_pca.png / .pdf, pca_projections.csv, pca_eigenvalues.csv, "
-          "pca_summary.txt")
+          "pca_summary.txt" + (", plot_fel_pc.png / .pdf" if pc_fel else ""))
 
 
 if __name__ == "__main__":

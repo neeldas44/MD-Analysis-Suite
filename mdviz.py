@@ -65,9 +65,15 @@ def title(fig, text, x=.125):
     return fig
 
 # ------------------------------------------------------------- loading ----
-def xvg(path, col=1, convert=True):
+def xvg(path, col=1, convert=True, grid=True):
     """(x, y) from a GROMACS .xvg. Time is converted to ns if it looks like ps.
     Frames off the dominant time grid (restart overlaps) are dropped.
+
+    grid=False keeps every row. The grid filter drops rows whose x is not a whole
+    multiple of the median step, which is right for a time axis with restart overlaps
+    and wrong for anything else: a density profile's z axis is centred on zero, so its
+    values are HALF-integer multiples of the step and the filter threw away all of
+    them, leaving an empty array that plotted as a blank figure without an error.
 
     convert=False leaves the x column exactly as the file has it. The ps->ns guess
     below is on the value, not on the axis: any x column whose last value passes 1000
@@ -80,6 +86,8 @@ def xvg(path, col=1, convert=True):
     x, y = a[:, 0], a[:, col]
     if convert and x[-1] > 1000:         # ps -> ns
         x = x / 1000.0
+    if not grid:
+        return x, y
     step = np.median(np.diff(x))
     keep = np.isclose(x / step, np.round(x / step), atol=.05)
     return x[keep], y[keep]

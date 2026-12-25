@@ -134,6 +134,7 @@ PIPELINE_STEPS = [
     ("Native Contacts Q(t)", "native_contacts.py", True),
     ("Essential Dynamics (PCA)", "pca.py", True),
     ("Conformational Clustering (+ representative PDBs)", "clustering.py", True),
+    ("Density along z (gmx density, raw trajectory)", "density_z.py", False),
     ("Membrane Properties (area/lipid, thickness, order)", "membrane_analysis.py", False),
     ("Channel Pore Profile (CHAP)", "chap_pore.py", False),
     ("Run gmx_MMPBSA", "run_mmpbsa.py", False),
