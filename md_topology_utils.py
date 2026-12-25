@@ -179,3 +179,49 @@ def selection_sizes(tpr, selections, tag="probe"):
         for f in glob.glob(ndx) + glob.glob("#%s*#" % ndx):
             os.remove(f)
     return sizes
+
+def time_axis(traj, times=None):
+    """Frame times in ns, and the label to use, or frame numbers when there is no clock.
+
+    mdtraj reports time in ps, always. Dividing only when the numbers look large
+    mislabels any run of a nanosecond or less, where the picosecond values are already
+    small: a 500 ps run came out as 0-500 marked "ns".
+    """
+    t = np.asarray(traj.time if times is None else times, dtype=float)
+    n = t.size
+    if n == 0 or not np.any(np.isfinite(t)) or np.allclose(t, 0):
+        return np.arange(n, dtype=float), "Frame"
+    return t / 1000.0, "Time (ns)"
+
+
+def peptide_atoms(topology):
+    """Every atom of every residue that has a C-alpha, and the names that selector misses.
+
+    mdtraj's "protein" selector matches a whitelist of residue names, so a renamed residue
+    is simply not protein to it. Constant-pH topologies rename every titratable residue
+    (ASPT, GLUT, HSPT, LYST, ARGT), and on such a system the whitelist silently drops a
+    quarter of the chain: the percentages would then be over the wrong denominator, which
+    is worse than refusing to run. Carrying a full N-CA-C backbone is the property that
+    actually matters here, so that is what is used.
+    """
+    named = set(topology.select("protein").tolist())
+    # N, CA and C together, not CA alone: a lone CA atom is a calcium ion, and DSSP
+    # cannot assign a residue without the rest of its backbone anyway
+    ca_res = set()
+    for res in topology.residues:
+        if {"N", "CA", "C"} <= {a.name for a in res.atoms}:
+            ca_res.add(res.index)
+    atoms = [a.index for a in topology.atoms if a.residue.index in ca_res]
+    missed = sorted({topology.residue(i).name for i in ca_res
+                     if not any(a.index in named for a in topology.residue(i).atoms)})
+    return np.array(atoms, dtype=int), missed
+
+
+def peptide_residues(topology):
+    """Residue indices carrying a full N-CA-C backbone, in order.
+
+    The residue-level companion to peptide_atoms, for analyses that work per residue
+    rather than per atom.
+    """
+    return [res.index for res in topology.residues
+            if {"N", "CA", "C"} <= {a.name for a in res.atoms}]

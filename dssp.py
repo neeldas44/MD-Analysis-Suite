@@ -19,6 +19,7 @@ import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import md_topology_utils as mdtop
 import mdviz
 
 # simplified DSSP: helix, sheet, coil. The full eight-state code is kept in the CSV.
@@ -27,43 +28,6 @@ CODES = [("H", "Helix", mdviz.SERIES[0]),
          ("C", "Coil", mdviz.GRID)]
 
 MAX_COLS = 1800          # columns in the timeline image; beyond this nothing is visible
-
-
-def time_axis(traj, times=None):
-    """Frame times in ns, and the label to use, or frame numbers when there is no clock.
-
-    mdtraj reports time in ps, always. Dividing only when the numbers look large
-    mislabels any run of a nanosecond or less, where the picosecond values are already
-    small: a 500 ps run came out as 0-500 marked "ns".
-    """
-    t = np.asarray(traj.time if times is None else times, dtype=float)
-    n = t.size
-    if n == 0 or not np.any(np.isfinite(t)) or np.allclose(t, 0):
-        return np.arange(n, dtype=float), "Frame"
-    return t / 1000.0, "Time (ns)"
-
-
-def peptide_atoms(topology):
-    """Every atom of every residue that has a C-alpha, and the names that selector misses.
-
-    mdtraj's "protein" selector matches a whitelist of residue names, so a renamed residue
-    is simply not protein to it. Constant-pH topologies rename every titratable residue
-    (ASPT, GLUT, HSPT, LYST, ARGT), and on such a system the whitelist silently drops a
-    quarter of the chain: the percentages would then be over the wrong denominator, which
-    is worse than refusing to run. Carrying a full N-CA-C backbone is the property that
-    actually matters here, so that is what is used.
-    """
-    named = set(topology.select("protein").tolist())
-    # N, CA and C together, not CA alone: a lone CA atom is a calcium ion, and DSSP
-    # cannot assign a residue without the rest of its backbone anyway
-    ca_res = set()
-    for res in topology.residues:
-        if {"N", "CA", "C"} <= {a.name for a in res.atoms}:
-            ca_res.add(res.index)
-    atoms = [a.index for a in topology.atoms if a.residue.index in ca_res]
-    missed = sorted({topology.residue(i).name for i in ca_res
-                     if not any(a.index in named for a in topology.residue(i).atoms)})
-    return np.array(atoms, dtype=int), missed
 
 
 def pick_files():
@@ -83,7 +47,7 @@ def main():
 
     print("Loading '{}' with '{}'...".format(traj_file, top_file))
     traj = md.load(traj_file, top=top_file)
-    protein, missed = peptide_atoms(traj.topology)
+    protein, missed = mdtop.peptide_atoms(traj.topology)
     if protein.size == 0:
         print("Error: no residue with a C-alpha in this system; nothing to assign.")
         sys.exit(1)
@@ -102,7 +66,7 @@ def main():
     unassigned = int((simple == "NA").all(axis=0).sum())
     labels = ["{}{}".format(r.name, r.resSeq) for r in residues]
 
-    time_ns, tlabel = time_axis(traj)
+    time_ns, tlabel = mdtop.time_axis(traj)
 
     # ---------------------------------------------------------- composition
     fractions = {}
