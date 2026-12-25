@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 # registry, about 4.5 s measured with -X importtime, and anything imported at module
 # level happens before main() can put a splash up -- i.e. after the wait it covers.
 CLASSIC_FLAG = "--classic"
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.1.0"
 
 
 def launch_classic():
