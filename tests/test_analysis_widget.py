@@ -11,13 +11,18 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-try:
+import importlib.util
+
+# PySide6 absent is a real environment: the Tk app must still test. Installed but
+# unimportable is a broken install, and these are a third of the suite, so skipping
+# them would report green on a broken Qt. Let that raise.
+if importlib.util.find_spec("PySide6") is None:
+    HAVE_QT = False
+else:
     from PySide6.QtWidgets import QApplication
     import analysis_widget as AW
     import md_analysis_suite_win as SUITE
     HAVE_QT = True
-except Exception:                       # no PySide6 here: the Tk app must still test
-    HAVE_QT = False
 
 
 def make_run(parent, name="run_a", files=("md.xtc", "md.tpr", "md.gro")):

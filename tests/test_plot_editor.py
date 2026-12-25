@@ -10,12 +10,17 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-try:
+import importlib.util
+
+# PySide6 absent is a real environment: the Tk app must still test. Installed but
+# unimportable is a broken install, and these are a third of the suite, so skipping
+# them would report green on a broken Qt. Let that raise.
+if importlib.util.find_spec("PySide6") is None:
+    HAVE_QT = False
+else:
     from PySide6.QtWidgets import QApplication
     import plot_editor as PE
     HAVE_QT = True
-except Exception:
-    HAVE_QT = False
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
