@@ -126,6 +126,8 @@ PIPELINE_STEPS = [
     ("Key Residues SASA", "calc_key_residues_sasa.py", True),
     ("Non-MM Contacts (H-Bonds / SB / Hydrophobic)", "ppi_contacts_nonMM.py", True),
     ("Free-Energy Landscape (RMSD vs Rg)", "fel.py", True),
+    ("Radial Distribution Function (gmx rdf, raw trajectory)", "rdf.py", False),
+    ("MSD & Diffusion (gmx msd, raw trajectory)", "msd.py", False),
     ("Secondary Structure over time (DSSP)", "dssp.py", True),
     ("Essential Dynamics (PCA)", "pca.py", True),
     ("Conformational Clustering (+ representative PDBs)", "clustering.py", True),

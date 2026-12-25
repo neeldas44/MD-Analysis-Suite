@@ -143,3 +143,39 @@ def get_key_residues(traj, cutoff_nm=0.45, max_auto=12):
             seen.add(r.index)
             final.append(r)
     return final[:max_auto] if final else prot_residues[:min(8, len(prot_residues))]
+
+def selection_sizes(tpr, selections, tag="probe"):
+    """{selection expression: atom count} for a .tpr, using gmx select.
+
+    Each selection is probed on its own. gmx select fails the WHOLE call when any one
+    selection "never matches any atoms", so asking about water and lipid phosphorus
+    together returns nothing at all on a soluble system -- which read as "could not
+    read the selections" and skipped the analysis entirely. One call each costs four
+    topology reads and tells the truth about each.
+
+    A selection that matches nothing gets 0, which is how a caller says "no sodium in
+    this system" instead of reporting a tool failure. Returns None only if gmx itself
+    is missing.
+    """
+    import glob
+    import md_env
+
+    sizes = {}
+    ndx = "%s_sel.ndx" % tag
+    for sel in selections:
+        for f in glob.glob(ndx) + glob.glob("#%s*#" % ndx):
+            os.remove(f)
+        rc, out = md_env.gmx(["select", "-s", tpr, "-on", ndx, "-select", sel])
+        if rc == 127:
+            return None
+        n = 0
+        if os.path.exists(ndx):
+            for ln in open(ndx):
+                if not ln.strip().startswith("["):
+                    n += len(ln.split())
+        elif rc != 0 and "never matches any atoms" not in out:
+            n = 1          # a failure we do not understand: let the caller try it
+        sizes[sel] = n
+        for f in glob.glob(ndx) + glob.glob("#%s*#" % ndx):
+            os.remove(f)
+    return sizes

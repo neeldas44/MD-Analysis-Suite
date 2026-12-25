@@ -105,3 +105,26 @@ def run_self_in_env(env, flag="--inside"):
     script = to_posix(os.path.abspath(sys.argv[0]))
     cmd = command(env, [py, script, flag, *sys.argv[1:]], cwd=os.getcwd())
     sys.exit(subprocess.call(cmd, **POPEN_KW))
+
+GMX_ENV = "mmpbsa"      # the env the suite already installs GROMACS into
+
+
+def gmx(argv, cwd=None, groups=None, log_path=None):
+    """Run one gmx subcommand in the suite's GROMACS env. Returns (rc, text).
+
+    `argv` starts with the subcommand ("rdf", "msd", ...), not with gmx itself.
+    `groups` are the interactive group names piped to stdin, one per line -- the
+    same thing run_analysis_universal.sh does with printf.
+
+    rc is 127 when GROMACS is not installed, so a caller can say so plainly instead
+    of reporting a tool failure it did not have.
+    """
+    exe = find(GMX_ENV, "gmx")
+    if not exe:
+        return 127, ("GROMACS is not installed in the '%s' environment, so this analysis "
+                     "cannot run. Install it from the suite's engine setup." % GMX_ENV)
+    quoted = " ".join("'" + str(a).replace("'", "'\\''") + "'" for a in argv)
+    line = "'%s' %s" % (exe, quoted)
+    if groups:
+        line = "printf '%s' | " % "".join(g + "\\n" for g in groups) + line
+    return stream(command(GMX_ENV, ["bash", "-c", line], cwd=cwd or os.getcwd()), log_path)

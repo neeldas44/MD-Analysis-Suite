@@ -65,13 +65,20 @@ def title(fig, text, x=.125):
     return fig
 
 # ------------------------------------------------------------- loading ----
-def xvg(path, col=1):
+def xvg(path, col=1, convert=True):
     """(x, y) from a GROMACS .xvg. Time is converted to ns if it looks like ps.
-    Frames off the dominant time grid (restart overlaps) are dropped."""
+    Frames off the dominant time grid (restart overlaps) are dropped.
+
+    convert=False leaves the x column exactly as the file has it. The ps->ns guess
+    below is on the value, not on the axis: any x column whose last value passes 1000
+    is divided, whatever it holds. An MSD lag axis in ps crosses that for any run over
+    a nanosecond, so msd.py reads its own x unconverted rather than plotting ns under
+    a "ps" label. (The guess itself is unchanged here: analyses that depend on it keep
+    behaving as they did.)"""
     a = np.array([[float(v) for v in l.split()]
                   for l in open(path) if l.strip() and l[0] not in '#@&'])
     x, y = a[:, 0], a[:, col]
-    if x[-1] > 1000:                     # ps -> ns
+    if convert and x[-1] > 1000:         # ps -> ns
         x = x / 1000.0
     step = np.median(np.diff(x))
     keep = np.isclose(x / step, np.round(x / step), atol=.05)
