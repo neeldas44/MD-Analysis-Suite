@@ -28,7 +28,11 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # Pinned, not windows-latest. That label is now windows-2025-vs2026, whose
+    # MSVC 14.52 fails to compile GROMACS: its <algorithm> rejects the GROMACS
+    # RNG passed to std::shuffle, because min()/max() are not constexpr
+    # (error C3615). 2022 ships the MSVC GROMACS is actually tested against.
+    runs-on: windows-2022
     timeout-minutes: 180
 
     steps:
